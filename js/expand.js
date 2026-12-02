@@ -88,7 +88,14 @@ const Expand = (() => {
   // a deficit: ore, gas, ice, scrap, bought wares) room for two full holds of a large ship (a miner L unloads ~60 000 m3
   // at once - the yard's gas miners could not unload into 31 000 free)
   const STORE_MIN = 5000, HOLD_RESERVE = 2 * 62000;
+  const PRIMARY_RESERVE_DEF = 25;
   const storeHours = st => (st && st.storageHours > 0 ? st.storageHours : 3);
+  const primaryReserve = st => (st && st.primaryReserve != null ? Math.max(0, Math.min(100, Number(st.primaryReserve) || 0)) : PRIMARY_RESERVE_DEF);
+  const isPrimaryWare = (wareId, m) => {
+    if (m && m.class === 'processingmodule') return true;
+    const w = Game.D.wares.get(wareId);
+    return !!(w && (w.group === 'refined' || w.group === 'water'));
+  };
   function storageDemand(r, hours = 3) {
     const need = new Map(), inbound = new Set();
     for (const b of r.balance.values()) {
@@ -154,6 +161,7 @@ const Expand = (() => {
       workforce: prev ? prev.workforce : true,
       habRace,
       resourcesOn: prev ? prev.resourcesOn : true,
+      primaryReserve: prev && prev.primaryReserve != null ? prev.primaryReserve : primaryReserve(st),
       resources: res,
       storagesOn: prev ? prev.storagesOn : true,
       storageHours: prev && prev.storageHours ? prev.storageHours : storeHours(st),
@@ -209,7 +217,8 @@ const Expand = (() => {
       const m = Game.D.modules.get(opt.alloy.macro);
       if (m && opt.alloy.n > have) add(m, opt.alloy.n - have);
     }
-    let iter = 0, changed = true;
+    let iter = 0, changed = true, usedPriReserve = false;
+    const priReservePct = opt.primaryReserve != null ? Math.max(0, Math.min(100, Number(opt.primaryReserve) || 0)) : PRIMARY_RESERVE_DEF;
     const refreshLoadout = () => { if (typeof StationLoadout !== 'undefined' && StationLoadout.ready()) StationLoadout.compute(work); };
     while (changed && iter++ < 60) {
       changed = false;
@@ -243,7 +252,11 @@ const Expand = (() => {
             if (!notes.includes(note)) notes.push(note);
             continue;
           }
-          add(m, Math.max(1, Math.ceil(-b.net / out)));
+          // primary refiners (ores, gas, ice, scrap) need headroom against incomplete workforce and supply lulls
+          const pri = isPrimaryWare(res.id, m);
+          const targetDeficit = pri && priReservePct > 0 ? -b.net * (1 + priReservePct / 100) : -b.net;
+          if (pri && priReservePct > 0) usedPriReserve = true;
+          add(m, Math.max(1, Math.ceil(targetDeficit / out)));
           changed = true;
         }
       }
@@ -330,9 +343,10 @@ const Expand = (() => {
       fill('pier', () => { const d = pads(); return (d.dock_l || 0) + (d.dock_xl || 0); }, needL, 'Не найден причал для L/XL');
       notes.push(`Причалы: мест L/XL нужно ${needL} (кораблей L станции ${needL - PIER_RESERVE > 0 ? needL - PIER_RESERVE : 0} + запас ${PIER_RESERVE})`);
     }
+    if (usedPriReserve) notes.push(`Первичные переработчики (руда, газ, лёд, лом): рассчитаны с запасом +${priReservePct}%`);
     refreshLoadout();
     return { added, station: work, notes };
   }
 
-  return { options, run, habRaces, storageRaces, dockRaces, methods, factory, storageDemand, storeHours };
+  return { options, run, habRaces, storageRaces, dockRaces, methods, factory, storageDemand, storeHours, primaryReserve };
 })();

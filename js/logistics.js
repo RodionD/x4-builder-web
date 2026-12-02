@@ -16,11 +16,14 @@ const Logistics = (() => {
   // the groups: transport of the wares, kind of ship, default trip minutes
   const GROUPS = [
     { id: 'trade', name: 'Грузовики', transport: 'container', mine: false, trip: 20 },
-    { id: 'solid', name: 'Шахтёры (руда, кремний, лёд, нивидий)', transport: 'solid', mine: true, trip: 30 },
-    { id: 'liquid', name: 'Шахтёры газа (водород, гелий, метан)', transport: 'liquid', mine: true, trip: 30 },
+    { id: 'solid', name: 'Шахтёры (руда, кремний, лёд, нивидий)', transport: 'solid', mine: true, trip: 40 },
+    { id: 'liquid', name: 'Шахтёры газа (водород, гелий, метан)', transport: 'liquid', mine: true, trip: 40 },
     // raw scrap (rawscrap, rawkhaakscrap: tag "recycling", no production) comes from wrecks the station's tugs bring in
     { id: 'salvage', name: 'Буксиры (обломки для переработки)', transport: 'solid', mine: true, salvage: true, trip: 30 },
   ];
+  // 20% headroom on miners and tugs against field travel, unequal multi-mineral split, and docking delays
+  const MINE_RESERVE = 1.2;
+  const salvageCap = s => (s ? (s.purpose === 'dismantling' ? 30000 : 15000) : 0);
   const SIZES = { ship_m: 'M', ship_l: 'L' };
   let loading = '';
 
@@ -69,17 +72,19 @@ const Logistics = (() => {
     const race = o.race || (typeof Layout !== 'undefined' ? Layout.stationRace(st) : null) || 'argon';
     return GROUPS.map(g => {
       const dd = d[g.id];
-      const cap = s => g.salvage ? hold(s) : s.cargo[g.transport];
-      const cand = candidates(g, o.size).sort((a, b) => g.salvage ? (b.purpose === 'salvage') - (a.purpose === 'salvage') || cap(b) - cap(a) : (b.race === race) - (a.race === race) || cap(b) - cap(a));
+      const cap = s => g.salvage ? salvageCap(s) : s.cargo[g.transport];
+      const cand = candidates(g, o.size).sort((a, b) => g.salvage ? (b.purpose === 'salvage') - (a.purpose === 'salvage') || hold(b) - hold(a) : (b.race === race) - (a.race === race) || cap(b) - cap(a));
       const ship = cand.find(s => s.macro === o.ship[g.id]) || cand[0] || null;
       const trip = o.trip[g.id] || g.trip;
       // miners only bring in; freighters both ways, the larger side decides
       const vol = g.mine ? dd.in : Math.max(dd.in, dd.out);
       const perShip = ship ? cap(ship) * 60 / trip : 0;
-      // salvage: one ship per primary processing module (scrap works) of the station (the player, 2026-11-19)
+      const needVol = g.mine ? vol * MINE_RESERVE : vol;
+      // salvage: sized by raw scrap demand with +20% reserve and at least 1 ship per primary processing module
       const proc = g.salvage ? st.modules.reduce((t, sm) => t + ((sm.enabled !== false && (Game.D.modules.get(sm.macro) || {}).class === 'processingmodule') ? sm.count || 0 : 0), 0) : 0;
-      const n = g.salvage ? (vol > 0 ? proc : 0) : vol > 0 && perShip ? Math.ceil(vol / perShip - 1e-9) : 0;
-      return { g, d: dd, cand, ship, trip, vol, perShip: g.salvage ? 0 : perShip, n, proc, price: ship && n ? ship.ware.price.avg * n : 0, race };
+      const byVol = vol > 0 && perShip ? Math.ceil(needVol / perShip - 1e-9) : 0;
+      const n = g.salvage ? (vol > 0 ? Math.max(proc, byVol) : 0) : byVol;
+      return { g, d: dd, cand, ship, trip, vol, perShip, n, proc, price: ship && n ? ship.ware.price.avg * n : 0, race };
     }).filter(x => x.vol > 0 || x.d.out > 0);
   }
 
@@ -103,20 +108,20 @@ const Logistics = (() => {
     const body = rows.map(x => {
       total += x.price;
       const wares = x.d.wares.sort((a, b) => b.v - a.v).map(w => `${w.dir === 'in' ? '↓' : '↑'} ${esc(Game.wareName(w.id))} ${fmt(w.v)}`).join(', ');
-      const sel = x.cand.length ? `<select data-lgship="${x.g.id}">${x.cand.map(s => `<option value="${esc(s.macro)}" ${x.ship === s ? 'selected' : ''}>${esc(Ships.api.shipName(s))} · ${fmt(x.g.salvage ? hold(s) : s.cargo[x.g.transport])} м³</option>`).join('')}</select>` : '<span class="warn">нет кораблей</span>';
-      const note = x.g.salvage ? `<div class="small">по кораблю на каждый модуль первичной переработки (${x.proc})</div>` : x.g.mine && x.d.out ? '<div class="small warn">излишек этого сырья шахтёры не вывозят</div>' : '';
+      const sel = x.cand.length ? `<select data-lgship="${x.g.id}">${x.cand.map(s => `<option value="${esc(s.macro)}" ${x.ship === s ? 'selected' : ''}>${esc(Ships.api.shipName(s))} · ${fmt(x.g.salvage ? salvageCap(s) : s.cargo[x.g.transport])} м³${x.g.salvage ? '/рейс' : ''}</option>`).join('')}</select>` : '<span class="warn">нет кораблей</span>';
+      const note = x.g.salvage ? `<div class="small">модулей первичной переработки: ${x.proc}; по объёму обломков +20% запас (не меньше ${x.proc})</div>` : x.g.mine && x.d.out ? '<div class="small warn">излишек этого сырья шахтёры не вывозят</div>' : '';
       const inout = x.g.mine ? `ввоз ${fmt(x.d.in)} м³/ч` : `ввоз ${fmt(x.d.in)} · вывоз ${fmt(x.d.out)} м³/ч`;
       return `<div class="lgcard">
         <div class="lghead"><b>${esc(x.g.name)}</b><span class="lgneed">нужно <b>${x.n}</b>${x.price ? ` · ${fmt(x.price)} Кр` : ''}</span></div>
         <div class="small">${inout}${x.perShip ? ` · загрузка ${fmt(x.vol / x.perShip * 100 / Math.max(1, x.n))}%` : ''}</div>
-        <div class="lgctl">${sel}${x.g.salvage ? '' : `<label>рейс, мин <input type="number" min="1" max="600" step="1" value="${esc(x.trip)}" data-lgtrip="${x.g.id}" title="Минут на рейс туда и обратно (у шахтёра — с добычей)"></label>`}</div>
+        <div class="lgctl">${sel}<label>рейс, мин <input type="number" min="1" max="600" step="1" value="${esc(x.trip)}" data-lgtrip="${x.g.id}" title="${x.g.salvage ? 'Минут на рейс буксира за обломками и обратно' : 'Минут на рейс туда и обратно (у шахтёра — с добычей)'}"></label></div>
         <div class="small lgwares">${wares} м³/ч</div>${note}</div>`;
     }).join('');
     el.innerHTML = head + `<div class="filters">
         <label>раса <select id="lgRace">${races.sort((a, b) => Game.raceName(a).localeCompare(Game.raceName(b))).map(r => `<option value="${esc(r)}" ${r === race ? 'selected' : ''}>${esc(Game.raceName(r))}</option>`).join('')}</select></label>
         <label>размер <select id="lgSize">${Object.entries(SIZES).map(([k, v]) => `<option value="${k}" ${o.size === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>
       ${body}
-      <p class="small">Оценка: корабль за рейс перевозит полный трюм; время рейса зависит от расстояний в вашем секторе — поправьте его.
+      <p class="small">Оценка: корабль за рейс перевозит полный трюм; у шахтёров и буксиров заложен +20% запас на добычу, распределение ресурсов и стыковку. Поправьте время рейса под расстояния в вашем секторе.
         Грузовики считаются по большему из ввоза и вывоза. Цена — корпус без оснащения${total ? `, всего ≈ ${fmt(total)} Кр` : ''}.</p>`;
   }
 

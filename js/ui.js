@@ -691,6 +691,7 @@ const UI = (() => {
         <div class="small">Аллографен — универсальная замена любых деталей при постройке кораблей (курс замены задан в движке игры).
         ${o.alloy.full ? `Заказанные корабли расходуют ресурсов на ${fmt(o.alloy.value)} Кр/ч: заменить их все по стоимости — около ${o.alloy.full} модулей.` : 'Укажите корабли в блоке строительства — будет оценка, сколько модулей заменят их ресурсы.'}</div></fieldset>` : ''}
       <fieldset><legend><label><input type="checkbox" id="exRes" ${o.resourcesOn ? 'checked' : ''}> Производство недостающих товаров</label></legend>
+        <div class="small" style="margin-bottom:4px"><label class="inl">Запас первичных переработчиков (руда, газ, лёд, лом): <input type="number" id="exPriRes" min="0" max="100" step="5" value="${esc(o.primaryReserve)}" style="width:4em">%</label></div>
         ${res.length ? `<table class="grid"><tbody>${res.map(x => `<tr><td><input type="checkbox" data-exr="${esc(x.id)}" ${x.enabled ? 'checked' : ''}></td>
           <td class="nm">${esc(Game.wareName(x.id))}${x.ref === 'workforce' ? ' <small>(рабочим)</small>' : x.ref === 'alloy' ? ' <small>(аллографен)</small>' : ''}</td>
           <td>${x.methods.length > 1 ? `<select data-exm="${esc(x.id)}">${x.methods.map(m => `<option value="${esc(m)}" ${m === x.method ? 'selected' : ''}>${esc(Game.text(Game.production(x.id, m).name) || m)}</option>`).join('')}</select>` : esc(Game.text(Game.production(x.id, x.method).name) || x.method)}</td>
@@ -709,7 +710,9 @@ const UI = (() => {
     o.workforce = $('#exWf').checked; o.habRace = $('#exHabRace').value;
     if (o.shipMods) o.shipMods.on = $('#exShipMods').checked;
     if (o.alloy) { o.alloy.on = $('#exAlloy').checked; o.alloy.n = Math.max(1, Math.min(50, parseInt($('#exAlloyN').value, 10) || 1)); }
-    o.resourcesOn = $('#exRes').checked; o.storagesOn = $('#exSt').checked; o.storageHours = Math.max(1, Math.min(48, parseInt($('#exStHours').value, 10) || 3)); EX.st.storageHours = o.storageHours; o.storageRace = $('#exStRace').value;
+    o.resourcesOn = $('#exRes').checked;
+    o.primaryReserve = Math.max(0, Math.min(100, parseInt($('#exPriRes').value, 10) || 0)); EX.st.primaryReserve = o.primaryReserve;
+    o.storagesOn = $('#exSt').checked; o.storageHours = Math.max(1, Math.min(48, parseInt($('#exStHours').value, 10) || 3)); EX.st.storageHours = o.storageHours; o.storageRace = $('#exStRace').value;
     o.dockOn = $('#exDock').checked; o.pierOn = $('#exPier').checked; o.dockRace = $('#exDockRace').value;
     d.querySelectorAll('[data-exr]').forEach(i => { o.resources.get(i.dataset.exr).enabled = i.checked; });
     d.querySelectorAll('[data-exm]').forEach(i => { o.resources.get(i.dataset.exm).method = i.value; });
