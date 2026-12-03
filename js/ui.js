@@ -7,17 +7,15 @@
 
 const UI = (() => {
   const $ = (s, r = document) => r.querySelector(s);
-  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const fmt = (v, d = 0) => (v == null || isNaN(v) ? '' : Number(v).toLocaleString('ru-RU', { minimumFractionDigits: d, maximumFractionDigits: d }));
+  const esc = I18n.esc;
+  const fmt = (v, d = 0) => I18n.fmt(v, d);
+  const L = (k, v) => I18n.t(k, v);
   const sign = v => (v > 0 ? '+' : '') + fmt(v);
 
-  const CLASS_NAMES = {
-    production: 'Производство', habitation: 'Жилой', storage: 'Склад', dockarea: 'Док', pier: 'Пирс',
-    defencemodule: 'Оборона', welfaremodule: 'Благоустройство', processingmodule: 'Переработка', buildmodule: 'Верфь/док',
-    radar: 'Радар',
-  };
-  const TRANSPORT = { container: 'Контейнеры', solid: 'Твёрдые', liquid: 'Жидкие', condensate: 'Конденсат' };
-  const PERIODS = [[3600, 'час'], [600, '10 минут'], [86400, 'сутки']];
+  const className = c => (I18n.STR['cls.' + c] ? L('cls.' + c) : c);
+  const trName = t => (I18n.STR['tr.' + t] ? L('tr.' + t) : t);
+  const PERIOD_KEYS = [[3600, 'period.h'], [600, 'period.10m'], [86400, 'period.d']];
+  const periodName = p => { const x = PERIOD_KEYS.find(k => k[0] == p); return x ? L(x[1]) : ''; };
 
   const S = {
     settings: IO.loadSettings(),
@@ -32,7 +30,9 @@ const UI = (() => {
   };
   S.settings.period = S.settings.period || 3600;
   S.settings.price = S.settings.price || 'avg';
-  S.settings.lang = S.settings.lang || '7';
+  S.settings.uiLang = ['auto', 'ru', 'en'].includes(S.settings.uiLang) ? S.settings.uiLang : 'auto';
+  I18n.setMode(S.settings.uiLang);
+  S.settings.lang = S.settings.lang || I18n.detectGameLang();
 
   // pages other than the station planner: {render(root), click(t, root), change(t, root), input(t, root)}
   const PAGES = { wares: Wares, mods: Mods, terraform: Terraform, factions: Factions, diplomacy: Diplomacy, ships: Ships, military: Military, savegame: Savegame, map: GalaxyMap };
@@ -44,7 +44,9 @@ const UI = (() => {
   const station = () => { const c = cx(); return c ? (c.stations.find(s => s.id === S.st) || c.stations[0] || null) : null; };
 
   // ---------- loading ----------
-  function status(t) { const e = $('#status'); if (e) e.textContent = t; }
+  let startStatus = { key: 'start.statusIdle', vars: null }, lastFolderName = null;
+  function status(t) { startStatus = null; const e = $('#status'); if (e) e.textContent = t; }
+  function statusKey(key, vars) { startStatus = { key, vars }; const e = $('#status'); if (e) e.textContent = L(key, vars); }
 
   async function collectFromHandle(dir) {
     const out = [];
@@ -93,7 +95,7 @@ const UI = (() => {
       if (p !== 'granted') return false;
       await startLoad(await collectFromHandle(h));
       return true;
-    } catch (e) { status('Папка недоступна: ' + e.message + '. Выберите её заново.'); return false; }
+    } catch (e) { statusKey('start.folderErr', { msg: e.message }); return false; }
   }
 
   async function pickFolder() {
@@ -114,17 +116,18 @@ const UI = (() => {
     if (!window.showDirectoryPicker) return;
     const h = await loadHandle();
     if (!h) return;
+    lastFolderName = h.name;
     $('#lastFolder').hidden = false;
-    $('#lastFolderBtn').textContent = `Открыть папку «${h.name}»`;
+    $('#lastFolderBtn').textContent = L('start.openFolder', { name: h.name });
     $('#lastFolderBtn').onclick = () => openHandle(h, true);
-    status(`Открываю сохранённую папку «${h.name}»…`);
-    if (!(await openHandle(h, false))) status(`Браузер просит подтвердить доступ к папке «${h.name}»: нажмите кнопку выше.`);
+    statusKey('start.openingFolder', { name: h.name });
+    if (!(await openHandle(h, false))) statusKey('start.confirmFolder', { name: h.name });
   }
 
   async function startLoad(list) {
     if (!CatFS.setFiles(list)) {
-      const msg = 'В выбранной папке нет архивов игры (01.cat). Выберите папку, где лежит X4.exe / X4 и файлы 01.cat ... 09.cat.';
-      if (S.loaded) toast(msg); else status(msg);
+      const msg = L('start.noArchives');
+      if (S.loaded) toast(msg); else statusKey('start.noArchives');
       return;
     }
     // also when the folder is changed from inside the app: the start screen shows the progress
@@ -138,14 +141,14 @@ const UI = (() => {
       for (const p of Object.values(PAGES)) if (p.reset) p.reset();
       S.gamePlans = await IO.gamePlans().catch(() => []);
       S.loaded = true;
-      if (!S.complexes.length) { const c = Planner.newComplex('Мой комплекс'); S.complexes.push(c); }
+      if (!S.complexes.length) { const c = Planner.newComplex(L('default.myComplex')); S.complexes.push(c); }
       S.cur = S.cur || S.complexes[0].id;
       save();
       $('#start').hidden = true; $('#app').hidden = false;
       render();
     } catch (e) {
       console.error(e);
-      status('Ошибка загрузки: ' + e.message);
+      statusKey('start.loadErr', { msg: e.message });
     } finally { $('#start').classList.remove('busy'); }
   }
 
@@ -161,34 +164,38 @@ const UI = (() => {
     clearTimeout(toast.t); toast.t = setTimeout(() => { e.hidden = true; }, 2500);
   }
 
+  function renderPeriodOpts() {
+    $('#period').innerHTML = PERIOD_KEYS.map(([v, k]) => `<option value="${v}" ${v == S.settings.period ? 'selected' : ''}>${L(k)}</option>`).join('');
+  }
   function renderTop() {
-    $('#period').innerHTML = PERIODS.map(([v, n]) => `<option value="${v}" ${v == S.settings.period ? 'selected' : ''}>в ${n}</option>`).join('');
+    renderPeriodOpts();
     $('#priceMode').value = S.settings.price;
+    $('#uiLang').value = S.settings.uiLang;
     $('#lang').value = S.settings.lang;
-    $('#gameInfo').textContent = `модулей ${Game.D.modules.size}, товаров ${Game.D.wares.size}, расширений ${CatFS.extensions.filter(e => e.active).length}`;
+    $('#gameInfo').textContent = L('top.gameInfo', { modules: Game.D.modules.size, wares: Game.D.wares.size, exts: CatFS.extensions.filter(e => e.active).length });
   }
 
   function renderSide() {
-    const list = S.complexes.map(c => `<li class="${c.id === S.cur ? 'on' : ''}" data-cx="${esc(c.id)}"><span>${esc(c.name)}</span><small>${c.stations.length} ст.</small></li>`).join('');
-    $('#cxList').innerHTML = list || '<li class="empty">Нет комплексов</li>';
+    const list = S.complexes.map(c => `<li class="${c.id === S.cur ? 'on' : ''}" data-cx="${esc(c.id)}"><span>${esc(c.name)}</span><small>${L('side.stAbbr', { n: c.stations.length })}</small></li>`).join('');
+    $('#cxList').innerHTML = list || `<li class="empty">${L('side.noComplexes')}</li>`;
     const q = ($('#planQ').value || '').toLowerCase();
     $('#plans').innerHTML = S.gamePlans.filter(p => !q || p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q)).slice(0, 200)
-      .map(p => `<li data-plan="${esc(p.id)}" title="${esc(p.id)}">${esc(Game.text(p.name) || p.id)}<small>${p.modules.reduce((s, m) => s + m.count, 0)} мод.</small></li>`).join('') || '<li class="empty">—</li>';
+      .map(p => `<li data-plan="${esc(p.id)}" title="${esc(p.id)}">${esc(Game.text(p.name) || p.id)}<small>${L('side.modAbbr', { n: p.modules.reduce((s, m) => s + m.count, 0) })}</small></li>`).join('') || '<li class="empty">—</li>';
   }
 
   function price(p) { return p ? p[S.settings.price] || 0 : 0; }
 
   function renderMain() {
     const c = cx();
-    if (!c) { $('#main').innerHTML = '<p class="hint">Создайте комплекс слева.</p>'; return; }
-    if (!c.stations.length) c.stations.push(Planner.newStation('Станция 1'));
+    if (!c) { $('#main').innerHTML = `<p class="hint">${L('st.createLeft')}</p>`; return; }
+    if (!c.stations.length) c.stations.push(Planner.newStation(L('default.stationN', { n: 1 })));
     if (!c.stations.find(s => s.id === S.st)) S.st = c.stations[0].id;
     const tabs = c.stations.map(s => `<button class="tab ${S.view === 'station' && s.id === S.st ? 'on' : ''}" data-st="${esc(s.id)}">${esc(s.name)}</button>`).join('');
     $('#main').innerHTML = `
       <div class="cxhead">
-        <input id="cxName" value="${esc(c.name)}" aria-label="Название комплекса">
-        <div class="tabs">${tabs}<button class="tab add" data-act="addStation" title="Добавить станцию">+</button>
-          <button class="tab ${S.view === 'total' ? 'on' : ''}" data-act="total">Итог комплекса</button></div>
+        <input id="cxName" value="${esc(c.name)}" aria-label="${esc(L('st.complexNameAria'))}">
+        <div class="tabs">${tabs}<button class="tab add" data-act="addStation" title="${esc(L('st.addStationTitle'))}">+</button>
+          <button class="tab ${S.view === 'total' ? 'on' : ''}" data-act="total">${L('st.totalTab')}</button></div>
       </div>
       <div id="body"></div>`;
     if (S.view === 'total') renderTotal(c); else renderStation(c, station());
@@ -196,23 +203,23 @@ const UI = (() => {
 
   function moduleRow(sm, i) {
     const m = Game.D.modules.get(sm.macro);
-    if (!m) return `<tr class="missing"><td colspan="6">Нет в данных игры: ${esc(sm.macro)}</td><td><button data-rm="${i}">×</button></td></tr>`;
+    if (!m) return `<tr class="missing"><td colspan="6">${L('st.missingGameMod', { macro: esc(sm.macro) })}</td><td><button data-rm="${i}">×</button></td></tr>`;
     let info = '';
-    if (m.isProduction) info = m.queue.map(q => Game.wareName(q.ware)).join(', ') + (m.workforceMax ? ` · рабочих ${m.workforceMax}` : '');
-    else if (m.class === 'habitation') info = `${Game.raceName(m.habRace)} · мест ${fmt(m.habCapacity)}`;
-    else if (m.cargoMax) info = `${(m.cargoTags || '').split(' ').map(t => TRANSPORT[t] || t).join(', ')} · ${fmt(m.cargoMax)} м³`;
+    if (m.isProduction) info = m.queue.map(q => Game.wareName(q.ware)).join(', ') + (m.workforceMax ? ` · ${L('st.workersInfo', { n: m.workforceMax })}` : '');
+    else if (m.class === 'habitation') info = `${Game.raceName(m.habRace)} · ${L('st.habBeds', { n: fmt(m.habCapacity) })}`;
+    else if (m.cargoMax) info = `${(m.cargoTags || '').split(' ').map(trName).join(', ')} · ${fmt(m.cargoMax)} ${L('unit.m3')}`;
     // who sells the blueprint (the module ware's owners)
-    if (m.owners && m.owners.length) info += (info ? ' · ' : '') + 'чертёж: ' + m.owners.map(o => { const f = Game.D.factions.get(o); return f && f.short ? Game.text(f.short) : Game.factionName(o); }).join(', ');
+    if (m.owners && m.owners.length) info += (info ? ' · ' : '') + L('common.blueprint') + m.owners.map(o => { const f = Game.D.factions.get(o); return f && f.short ? Game.text(f.short) : Game.factionName(o); }).join(', ');
     const pi = partsText(m.parts);
     if (pi && !m.isProduction && m.class !== 'habitation' && m.class !== 'storage') info = pi;
     return `<tr class="${sm.enabled ? '' : 'off'}">
-      <td><input type="checkbox" data-en="${i}" ${sm.enabled ? 'checked' : ''} title="Учитывать модуль"></td>
+      <td><input type="checkbox" data-en="${i}" ${sm.enabled ? 'checked' : ''} title="${esc(L('st.enableMod'))}"></td>
       <td class="nm" title="${esc(m.macro)}">${esc(Game.text(m.name) || m.macro)}${m.ext ? ` <span class="tag">${esc(m.ext.replace('ego_dlc_', ''))}</span>` : ''}</td>
-      <td>${esc(CLASS_NAMES[m.class] || m.class)}</td>
+      <td>${esc(className(m.class))}</td>
       <td>${esc(Game.raceName(m.makerrace))}</td>
       <td class="cnt"><button data-dec="${i}">−</button><input type="number" min="0" value="${esc(sm.count)}" data-cnt="${i}"><button data-inc="${i}">+</button></td>
       <td class="info">${esc(info)}</td>
-      <td><button data-rm="${i}" title="Убрать">×</button></td></tr>`;
+      <td><button data-rm="${i}" title="${esc(L('st.remove'))}">×</button></td></tr>`;
   }
 
   // turrets / shields / docks as short text: "турели L×2 M×4 · щиты M×2 · стыковка S×4 M×2"
@@ -222,46 +229,48 @@ const UI = (() => {
   function partsText(p) {
     if (!p) return '';
     const a = [];
-    if (sizes(p.turret)) a.push('турели ' + sizes(p.turret));
-    if (sizes(p.shield)) a.push('щиты ' + sizes(p.shield));
-    if (sizes(p.docks)) a.push('посадка ' + sizes(p.docks));
+    if (sizes(p.turret)) a.push(L('st.ptTurrets') + sizes(p.turret));
+    if (sizes(p.shield)) a.push(L('st.ptShields') + sizes(p.shield));
+    if (sizes(p.docks)) a.push(L('st.ptDocks') + sizes(p.docks));
     const inner = Object.keys(p.dockCapacity || {}).filter(k => (p.dockCapacity[k] || 0) > (p.docks[k] || 0));
-    if (inner.length) a.push('ангар ' + inner.map(k => `${SZ[k]}×${fmt(p.dockCapacity[k])}`).join(' '));
-    if (p.drones) a.push('дронов ' + fmt(p.drones));
+    if (inner.length) a.push(L('st.ptHangar') + inner.map(k => `${SZ[k]}×${fmt(p.dockCapacity[k])}`).join(' '));
+    if (p.drones) a.push(L('st.ptDrones') + fmt(p.drones));
     return a.join(' · ');
   }
   function partsTable(p) {
     const rows = [];
     const row = (name, o) => { const t = sizes(o); if (t) rows.push(`<tr><td>${name}</td><td>${t}</td></tr>`); };
-    row('Турели', p.turret); row('Щиты', p.shield); row('Посадочные места', p.docks);
+    row(L('st.rowTurrets'), p.turret); row(L('st.rowShields'), p.shield); row(L('st.rowPads'), p.docks);
     const cap = {}; for (const k of Object.keys(p.dockCapacity)) cap[k] = p.dockCapacity[k];
-    row('Вместимость доков (с ангарами)', cap);
-    if (p.drones) rows.push(`<tr><td>Дроны</td><td>${fmt(p.drones)}</td></tr>`);
-    return rows.length ? `<h3>Оборона и доки</h3><table class="grid"><tbody>${rows.join('')}</tbody></table>` : '';
+    row(L('st.rowDockCap'), cap);
+    if (p.drones) rows.push(`<tr><td>${L('st.rowDrones')}</td><td>${fmt(p.drones)}</td></tr>`);
+    return rows.length ? `<h3>${L('st.secDefence')}</h3><table class="grid"><tbody>${rows.join('')}</tbody></table>` : '';
   }
 
   function balanceTable(balance) {
-    const rows = [...balance.values()].sort((a, b) => (a.net >= 0) - (b.net >= 0) || Game.wareName(a.id).localeCompare(Game.wareName(b.id)));
-    if (!rows.length) return '<p class="hint">Нет производства.</p>';
+    const loc = I18n.locale();
+    const rows = [...balance.values()].sort((a, b) => (a.net >= 0) - (b.net >= 0) || Game.wareName(a.id).localeCompare(Game.wareName(b.id), loc));
+    if (!rows.length) return `<p class="hint">${L('st.noProd')}</p>`;
     let tv = 0;
     const body = rows.map(b => {
       const v = b.net * price(b.price); tv += v;
-      return `<tr><td class="nm">${esc(Game.wareName(b.id))}</td><td>${fmt(b.produced)}</td><td>${fmt(b.consumed)}${b.food ? ` <small title="из них еда и медикаменты рабочих">(${fmt(b.food)})</small>` : ''}${b.build ? ` <small title="из них на постройку кораблей">[${fmt(b.build)}]</small>` : ''}</td>
+      return `<tr><td class="nm">${esc(Game.wareName(b.id))}</td><td>${fmt(b.produced)}</td><td>${fmt(b.consumed)}${b.food ? ` <small title="${esc(L('st.foodTip'))}">(${fmt(b.food)})</small>` : ''}${b.build ? ` <small title="${esc(L('st.buildTip'))}">[${fmt(b.build)}]</small>` : ''}</td>
         <td class="${b.net < 0 ? 'neg' : b.net > 0 ? 'pos' : ''}">${sign(b.net)}</td><td class="${v < 0 ? 'neg' : ''}">${fmt(v)}</td></tr>`;
     }).join('');
-    return `<table class="grid bal"><thead><tr><th>Товар</th><th>Производство</th><th>Потребление</th><th>Баланс</th><th>Кр</th></tr></thead>
-      <tbody>${body}</tbody><tfoot><tr><td>Итого</td><td></td><td></td><td></td><td class="${tv < 0 ? 'neg' : 'pos'}">${fmt(tv)}</td></tr></tfoot></table>`;
+    return `<table class="grid bal"><thead><tr><th>${L('st.balWare')}</th><th>${L('st.balProd')}</th><th>${L('st.balCons')}</th><th>${L('st.balNet')}</th><th>${L('unit.cr')}</th></tr></thead>
+      <tbody>${body}</tbody><tfoot><tr><td>${L('common.total')}</td><td></td><td></td><td></td><td class="${tv < 0 ? 'neg' : 'pos'}">${fmt(tv)}</td></tr></tfoot></table>`;
   }
 
   function costTable(buildcost, buildvalue, modPrice, time) {
-    const rows = [...buildcost].sort((a, b) => Game.wareName(a[0]).localeCompare(Game.wareName(b[0])))
+    const loc = I18n.locale();
+    const rows = [...buildcost].sort((a, b) => Game.wareName(a[0]).localeCompare(Game.wareName(b[0]), loc))
       .map(([id, a]) => { const w = Game.D.wares.get(id); return `<tr><td class="nm">${esc(Game.wareName(id))}</td><td>${fmt(a)}</td><td>${fmt(a * price(w && w.price))}</td></tr>`; }).join('');
-    return `<table class="grid"><thead><tr><th>Ресурс</th><th>Кол-во</th><th>Кр</th></tr></thead><tbody>${rows}</tbody>
-      <tfoot><tr><td>Ресурсы для постройки</td><td></td><td>${fmt(buildvalue[S.settings.price])}</td></tr>
-      <tr><td>Цена модулей (покупка у верфи)</td><td></td><td>${fmt(modPrice[S.settings.price])}</td></tr>
-      ${time != null ? `<tr><td>Время постройки (сумма)</td><td colspan="2">${fmtTime(time)}</td></tr>` : ''}</tfoot></table>`;
+    return `<table class="grid"><thead><tr><th>${L('st.costRes')}</th><th>${L('common.qty')}</th><th>${L('unit.cr')}</th></tr></thead><tbody>${rows}</tbody>
+      <tfoot><tr><td>${L('st.costBuildRes')}</td><td></td><td>${fmt(buildvalue[S.settings.price])}</td></tr>
+      <tr><td>${L('st.costModPrice')}</td><td></td><td>${fmt(modPrice[S.settings.price])}</td></tr>
+      ${time != null ? `<tr><td>${L('st.costTime')}</td><td colspan="2">${fmtTime(time)}</td></tr>` : ''}</tfoot></table>`;
   }
-  function fmtTime(s) { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return (h ? h + ' ч ' : '') + m + ' мин'; }
+  const fmtTime = s => I18n.fmtTime(s);
 
   function renderStation(c, st) {
     // the ship building demand first: the balance below includes it
@@ -272,58 +281,58 @@ const UI = (() => {
       else StationLoadout.ensure(() => { if (S.page === 'stations' && station() === st) { save(); renderMain(); } });
     } else st.loadoutCalc = null;
     const r = Planner.calcStation(st, S.settings.period);
-    const pname = PERIODS.find(p => p[0] == S.settings.period)[1];
+    const pname = periodName(S.settings.period);
     const rows = st.modules.map(moduleRow).join('');
     const wfRaces = r.races.map(x => `${esc(Game.raceName(x.race))}: ${fmt(r.spread[x.race] || 0)} / ${fmt(x.capacity)}`).join(', ');
     const demand = Expand.storageDemand(Planner.calcStation(st, 3600), Expand.storeHours(st));
-    const storage = Object.keys(TRANSPORT).filter(t => r.storage.get(t) || demand.get(t)).map(t => {
+    const storage = ['container', 'solid', 'liquid', 'condensate'].filter(t => r.storage.get(t) || demand.get(t)).map(t => {
       const cap = r.storage.get(t) || 0, need = demand.get(t) || 0;
-      return `<tr><td>${TRANSPORT[t]}</td><td>${fmt(cap)}</td><td>${fmt(need)}</td><td class="${cap < need ? 'neg' : 'pos'}">${need ? fmt(cap / need * 100) + '%' : '—'}</td></tr>`;
+      return `<tr><td>${trName(t)}</td><td>${fmt(cap)}</td><td>${fmt(need)}</td><td class="${cap < need ? 'neg' : 'pos'}">${need ? fmt(cap / need * 100) + '%' : '—'}</td></tr>`;
     }).join('');
     $('#body').innerHTML = `
       <div class="cols">
         <section class="modules">
           <div class="sthead">
-            <input id="stName" value="${esc(st.name)}" aria-label="Название станции">
-            <button data-act="dupStation">Копия</button><button data-act="delStation" class="danger">Удалить станцию</button>
-            <button data-act="exportPlan" title="Файл плана для игры (в папку профиля constructionplan); с отметкой «соединить модули» — авторасстановка со связями, без неё — сеткой">План для игры</button>
-            ${window.showDirectoryPicker ? '<button data-act="exportPlanTo" title="Выбрать другую папку для планов">…</button>' : ''}
-            <button data-act="layout" title="Авторасстановка модулей: компактно, доки снаружи; предпросмотр">Раскладка</button>
-            <label class="inl small" title="Соединить модули в плане для игры (иначе — сеткой, без соединений)"><input type="checkbox" id="layOn" ${st.layoutOn !== false ? 'checked' : ''}> соединить модули</label>
-            <button data-act="expand" title="Добавить жильё, производство недостающих товаров и склады">Автодостройка</button>
+            <input id="stName" value="${esc(st.name)}" aria-label="${esc(L('st.stationNameAria'))}">
+            <button data-act="dupStation">${L('st.copyBtn')}</button><button data-act="delStation" class="danger">${L('st.delBtn')}</button>
+            <button data-act="exportPlan" title="${esc(L('st.planBtnTitle'))}">${L('st.planBtn')}</button>
+            ${window.showDirectoryPicker ? `<button data-act="exportPlanTo" title="${esc(L('st.planPickDirTitle'))}">…</button>` : ''}
+            <button data-act="layout" title="${esc(L('st.layoutBtnTitle'))}">${L('st.layoutBtn')}</button>
+            <label class="inl small" title="${esc(L('st.connectModsTitle'))}"><input type="checkbox" id="layOn" ${st.layoutOn !== false ? 'checked' : ''}> ${L('st.connectMods')}</label>
+            <button data-act="expand" title="${esc(L('st.expandBtnTitle'))}">${L('st.expandBtn')}</button>
           </div>
-          <div class="sthead small"><label class="inl" title="${st.base ? `Модули и соединители чертежа «${esc(st.base.name)}» (${st.base.entries.length} записей) остаются на месте, новые пристыкуются к ним` : 'Взять чертёж этой станции из папки планов игры (иначе выбрать файл) и достраивать его, не меняя построенное'}"><input type="checkbox" id="stExtend" ${st.base && st.layoutMode !== 'scratch' ? 'checked' : ''}> достройка${st.base ? ` чертежа «${esc(st.base.name)}» (${st.base.entries.length} записей на месте)` : ' (без отметки — раскладка с нуля)'}</label>${st.base || !window.showDirectoryPicker ? '' : ' <button data-act="baseGrant" class="small" title="Браузер спросит разрешение на папку планов игры (или попросит выбрать её: …/X4/&lt;id&gt;/constructionplan) и возьмёт оттуда чертёж этой станции">разрешить доступ к папке планов</button>'}</div>
+          <div class="sthead small"><label class="inl" title="${esc(st.base ? L('st.extendTitleActive', { name: st.base.name, n: st.base.entries.length }) : L('st.extendTitleNew'))}"><input type="checkbox" id="stExtend" ${st.base && st.layoutMode !== 'scratch' ? 'checked' : ''}> ${L('st.extendCheck')}${st.base ? L('st.extendActive', { name: esc(st.base.name), n: st.base.entries.length }) : L('st.extendScratch')}</label>${st.base || !window.showDirectoryPicker ? '' : ` <button data-act="baseGrant" class="small" title="${esc(L('st.baseGrantTitle'))}">${L('st.baseGrant')}</button>`}</div>
           ${StationLoadout.html(st, loadoutRaces())}
-          <table class="grid mods"><thead><tr><th></th><th>Модуль</th><th>Тип</th><th>Раса</th><th>Кол-во</th><th>Сведения</th><th></th></tr></thead>
-            <tbody>${rows || '<tr><td colspan="7" class="hint">Добавьте модули из списка ниже.</td></tr>'}</tbody></table>
-          ${r.missing.length ? `<p class="warn">Модулей нет в данных игры: ${r.missing.length} (расширение выключено?)</p>` : ''}
+          <table class="grid mods"><thead><tr><th></th><th>${L('st.thModule')}</th><th>${L('st.thType')}</th><th>${L('st.thRace')}</th><th>${L('st.thCount')}</th><th>${L('st.thInfo')}</th><th></th></tr></thead>
+            <tbody>${rows || `<tr><td colspan="7" class="hint">${L('st.addFromBelow')}</td></tr>`}</tbody></table>
+          ${r.missing.length ? `<p class="warn">${L('st.missingMods', { n: r.missing.length })}</p>` : ''}
           <div id="shipbuild" class="picker"></div>
           <div class="picker">
             <div class="filters">
-              <input id="fq" placeholder="Поиск модуля или товара" value="${esc(S.filter.q)}">
-              <select id="fcls"><option value="">Все типы</option>${Object.entries(CLASS_NAMES).map(([k, v]) => `<option value="${k}" ${S.filter.cls === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
-              <select id="frace"><option value="">Все расы</option>${raceOptions()}</select>
+              <input id="fq" placeholder="${esc(L('st.searchMod'))}" value="${esc(S.filter.q)}">
+              <select id="fcls"><option value="">${L('common.allTypes')}</option>${['production', 'habitation', 'storage', 'dockarea', 'pier', 'defencemodule', 'welfaremodule', 'processingmodule', 'buildmodule', 'radar'].map(k => `<option value="${k}" ${S.filter.cls === k ? 'selected' : ''}>${className(k)}</option>`).join('')}</select>
+              <select id="frace"><option value="">${L('common.allRaces')}</option>${raceOptions()}</select>
             </div>
             <ul id="pick" class="pick"></ul>
           </div>
         </section>
         <section class="results">
-          <h3>Рабочие</h3>
+          <h3>${L('st.secWorkers')}</h3>
           <div class="wf">
-            <label>Нужно <b>${fmt(r.need)}</b></label><label>Мест <b>${fmt(r.capacity)}</b></label>
-            <label>Рабочих <input type="number" id="workers" min="0" value="${st.workers == null ? '' : esc(st.workers)}" placeholder="${fmt(r.workers)}" title="Пусто: столько, сколько нужно, но не больше мест"></label>
-            <label>Бонус <b>${fmt(r.effect * 100, 1)}%</b></label>
-            <label>Солнце, % <input type="number" id="sunlight" min="0" value="${esc(st.sunlight)}"></label>
-            <label>Корпус, % <input type="number" id="hull" min="0" max="100" value="${esc(st.hull)}"></label>
+            <label>${L('st.wfNeed')} <b>${fmt(r.need)}</b></label><label>${L('st.wfCap')} <b>${fmt(r.capacity)}</b></label>
+            <label>${L('st.wfWorkers')} <input type="number" id="workers" min="0" value="${st.workers == null ? '' : esc(st.workers)}" placeholder="${fmt(r.workers)}" title="${esc(L('st.wfTitle'))}"></label>
+            <label>${L('st.wfBonus')} <b>${fmt(r.effect * 100, 1)}%</b></label>
+            <label>${L('st.sun')} <input type="number" id="sunlight" min="0" value="${esc(st.sunlight)}"></label>
+            <label>${L('st.hull')} <input type="number" id="hull" min="0" max="100" value="${esc(st.hull)}"></label>
           </div>
           ${wfRaces ? `<p class="small">${wfRaces}</p>` : ''}
-          ${r.need > r.capacity ? `<p class="warn">Жилья не хватает: мест ${fmt(r.capacity)} при потребности ${fmt(r.need)}.</p>` : ''}
-          <h3>Баланс товаров в ${pname}</h3>
+          ${r.need > r.capacity ? `<p class="warn">${L('st.habLack', { cap: fmt(r.capacity), need: fmt(r.need) })}</p>` : ''}
+          <h3>${L('st.secBalance', { per: pname })}</h3>
           ${balanceTable(r.balance)}
           <div id="logistics"></div>
-          ${storage ? `<h3>Склады</h3><table class="grid"><thead><tr><th>Тип</th><th>Объём, м³</th><th title="Запас на ${Expand.storeHours(st)} ч потока каждого товара (не менее 5000 м³) + 124 000 м³ под разгрузку, если груз привозят корабли">Нужно, м³</th><th>Покрытие</th></tr></thead><tbody>${storage}</tbody></table>` : ''}
+          ${storage ? `<h3>${L('st.secStorage')}</h3><table class="grid"><thead><tr><th>${L('st.thType')}</th><th>${L('st.stColVol')}</th><th title="${esc(L('st.stNeedTip', { h: Expand.storeHours(st) }))}">${L('st.stColNeed')}</th><th>${L('st.stColCov')}</th></tr></thead><tbody>${storage}</tbody></table>` : ''}
           ${partsTable(r.parts)}
-          <h3>Стоимость постройки</h3>
+          <h3>${L('st.secBuildCost')}</h3>
           ${costTable(r.buildcost, r.buildvalue, r.price, r.buildtime)}
         </section>
       </div>`;
@@ -336,14 +345,14 @@ const UI = (() => {
   function loadoutRaces() {
     if (StationLoadout.ready()) {
       const s = new Set(Military.api.items().filter(w => w.kind === 'turret' && w.ware && w.race && !['xenon', 'khaak'].includes(w.race)).map(w => w.race));
-      return [...s].sort((a, b) => Game.raceName(a).localeCompare(Game.raceName(b)));
+      return [...s].sort((a, b) => Game.raceName(a).localeCompare(Game.raceName(b), I18n.locale()));
     }
     return ['argon', 'paranid', 'teladi', 'split', 'terran', 'boron'];
   }
   function raceOptions() {
     const races = new Set();
     for (const m of Game.D.modules.values()) if (m.makerrace) races.add(m.makerrace);
-    return [...races].sort((a, b) => Game.raceName(a).localeCompare(Game.raceName(b))).map(r => `<option value="${r}" ${S.filter.race === r ? 'selected' : ''}>${esc(Game.raceName(r))}</option>`).join('');
+    return [...races].sort((a, b) => Game.raceName(a).localeCompare(Game.raceName(b), I18n.locale())).map(r => `<option value="${r}" ${S.filter.race === r ? 'selected' : ''}>${esc(Game.raceName(r))}</option>`).join('');
   }
 
   // the module list reaches down to the bottom of the window (at least 260 px), whatever is above it
@@ -367,10 +376,10 @@ const UI = (() => {
       }
       out.push([name, m]);
     }
-    out.sort((a, b) => a[0].localeCompare(b[0]));
+    out.sort((a, b) => a[0].localeCompare(b[0], I18n.locale()));
     $('#pick').innerHTML = out.slice(0, 300).map(([name, m]) => `<li data-add="${esc(m.macro)}" title="${esc(m.macro)}">
-      <span>${esc(name)}</span><small>${esc(CLASS_NAMES[m.class] || m.class)} · ${esc(Game.raceName(m.makerrace))}${m.ext ? ' · ' + esc(m.ext.replace('ego_dlc_', '')) : ''}</small></li>`).join('')
-      + (out.length > 300 ? `<li class="empty">… ещё ${out.length - 300}, уточните поиск</li>` : '') || '<li class="empty">Ничего не найдено</li>';
+      <span>${esc(name)}</span><small>${esc(className(m.class))} · ${esc(Game.raceName(m.makerrace))}${m.ext ? ' · ' + esc(m.ext.replace('ego_dlc_', '')) : ''}</small></li>`).join('')
+      + (out.length > 300 ? `<li class="empty">${L('st.pickMore', { n: out.length - 300 })}</li>` : '') || `<li class="empty">${L('common.nothing')}</li>`;
     fitPick();
   }
 
@@ -383,25 +392,26 @@ const UI = (() => {
       else if (!s.loadout || s.loadout.mode === 'none') s.loadoutCalc = null;
     }
     const res = Planner.calcComplex(c, S.settings.period);
-    const pname = PERIODS.find(p => p[0] == S.settings.period)[1];
+    const pname = periodName(S.settings.period);
     const sts = c.stations.map((s, i) => { const r = res.stations[i]; return `<tr><td class="nm">${esc(s.name)}</td><td>${s.modules.reduce((a, m) => a + (m.count || 0), 0)}</td>
       <td>${fmt(r.workers)} / ${fmt(r.need)}</td><td>${fmt(r.effect * 100, 1)}%</td><td class="${r.value[S.settings.price] < 0 ? 'neg' : 'pos'}">${fmt(r.value[S.settings.price])}</td><td>${fmt(r.buildvalue[S.settings.price])}</td><td>${fmt(r.price[S.settings.price])}</td></tr>`; }).join('');
     $('#body').innerHTML = `<div class="cols"><section>
-      <h3>Станции</h3><table class="grid"><thead><tr><th>Станция</th><th>Модулей</th><th>Рабочие</th><th>Бонус</th><th>Кр в ${pname}</th><th>Ресурсы для постройки, Кр</th><th>Модули у верфи, Кр</th></tr></thead><tbody>${sts}</tbody></table>
-      <h3>Стоимость постройки комплекса</h3>${costTable(res.total.buildcost, res.total.buildvalue, res.total.price, null)}
-      </section><section class="results"><h3>Общий баланс в ${pname}</h3>${balanceTable(res.total.balance)}</section></div>`;
+      <h3>${L('st.totStations')}</h3><table class="grid"><thead><tr><th>${L('st.totStation')}</th><th>${L('st.totModules')}</th><th>${L('st.secWorkers')}</th><th>${L('st.wfBonus')}</th><th>${L('st.totCrPer', { per: pname })}</th><th>${L('st.totResCost')}</th><th>${L('st.totShipCost')}</th></tr></thead><tbody>${sts}</tbody></table>
+      <h3>${L('st.totBuildCost')}</h3>${costTable(res.total.buildcost, res.total.buildvalue, res.total.price, null)}
+      </section><section class="results"><h3>${L('st.totBalance', { per: pname })}</h3>${balanceTable(res.total.balance)}</section></div>`;
   }
 
   // ---------- events ----------
   function changed() { save(); renderSide(); if (page()) page().render($('#main')); else renderMain(); }
 
   function onClick(e) {
+    if (e.target.closest('#altPickBtn')) { e.preventDefault(); $('#dirInput').click(); return; }
     const pg = e.target.closest('[data-page]');
     if (pg && S.loaded) { S.page = pg.dataset.page; render(); return; }
     const af = e.target.closest('[data-addfac]');
     if (af) {
       const c = cx(), st = station();
-      if (!c || !st) { toast('Сначала создайте комплекс'); return; }
+      if (!c || !st) { toast(L('msg.createCxFirst')); return; }
       Planner.addModule(st, af.dataset.addfac); save();
       toast(`${Game.moduleName(af.dataset.addfac)} → ${c.name} / ${st.name}`);
       return;
@@ -426,7 +436,7 @@ const UI = (() => {
         return;
       }
     }
-    if (page() && e.target.closest('[data-cx]')) { S.cur = e.target.closest('[data-cx]').dataset.cx; S.st = null; save(); renderSide(); toast('Модули будут добавляться в «' + cx().name + '»'); return; }
+    if (page() && e.target.closest('[data-cx]')) { S.cur = e.target.closest('[data-cx]').dataset.cx; S.st = null; save(); renderSide(); toast(L('msg.addedToCx', { name: cx().name })); return; }
     const t = e.target.closest('[data-cx],[data-st],[data-act],[data-add],[data-rm],[data-inc],[data-dec],[data-plan]');
     if (!t) return;
     const c = cx(), st = station();
@@ -442,16 +452,16 @@ const UI = (() => {
       return;
     }
     switch (t.dataset.act) {
-      case 'newCx': { const n = Planner.newComplex('Комплекс ' + (S.complexes.length + 1)); S.complexes.push(n); S.cur = n.id; S.view = 'station'; changed(); break; }
-      case 'delCx': if (c && confirm(`Удалить комплекс «${c.name}»?`)) { S.complexes = S.complexes.filter(x => x !== c); S.cur = S.complexes[0] ? S.complexes[0].id : null; changed(); } break;
-      case 'dupCx': if (c) { const n = JSON.parse(JSON.stringify(c)); n.id = Planner.uid(); n.name += ' (копия)'; n.stations.forEach(s => (s.id = Planner.uid())); S.complexes.push(n); S.cur = n.id; changed(); } break;
-      case 'exportCx': if (c) IO.download(`${(String(c.name || 'Комплекс').replace(/[\\/:*?"<>|]+/g, '_').trim() || 'Комплекс')}.x4builder.json`, JSON.stringify({ format: 'x4builderweb', version: 1, complexes: [c] }, null, 1)); break;
+      case 'newCx': { const n = Planner.newComplex(L('default.complexN', { n: S.complexes.length + 1 })); S.complexes.push(n); S.cur = n.id; S.view = 'station'; changed(); break; }
+      case 'delCx': if (c && confirm(L('msg.delCxConfirm', { name: c.name }))) { S.complexes = S.complexes.filter(x => x !== c); S.cur = S.complexes[0] ? S.complexes[0].id : null; changed(); } break;
+      case 'dupCx': if (c) { const n = JSON.parse(JSON.stringify(c)); n.id = Planner.uid(); n.name += L('default.copySuffix'); n.stations.forEach(s => (s.id = Planner.uid())); S.complexes.push(n); S.cur = n.id; changed(); } break;
+      case 'exportCx': if (c) IO.download(`${(String(c.name || L('default.complex')).replace(/[\\/:*?"<>|]+/g, '_').trim() || L('default.complex'))}.x4builder.json`, JSON.stringify({ format: 'x4builderweb', version: 1, complexes: [c] }, null, 1)); break;
       case 'exportAll': IO.download('x4builder-complexes.json', JSON.stringify({ format: 'x4builderweb', version: 1, complexes: S.complexes }, null, 1)); break;
       case 'importCx': importCx(); break;
       case 'importPlans': importPlans(); break;
-      case 'addStation': if (c) { const s = Planner.newStation('Станция ' + (c.stations.length + 1)); c.stations.push(s); S.st = s.id; S.view = 'station'; changed(); } break;
-      case 'dupStation': if (c && st) { const s = JSON.parse(JSON.stringify(st)); s.id = Planner.uid(); s.name += ' (копия)'; c.stations.push(s); S.st = s.id; changed(); } break;
-      case 'delStation': if (c && st && confirm(`Удалить станцию «${st.name}»?`)) { c.stations = c.stations.filter(x => x !== st); S.st = null; changed(); } break;
+      case 'addStation': if (c) { const s = Planner.newStation(L('default.stationN', { n: c.stations.length + 1 })); c.stations.push(s); S.st = s.id; S.view = 'station'; changed(); } break;
+      case 'dupStation': if (c && st) { const s = JSON.parse(JSON.stringify(st)); s.id = Planner.uid(); s.name += L('default.copySuffix'); c.stations.push(s); S.st = s.id; changed(); } break;
+      case 'delStation': if (c && st && confirm(L('msg.delStConfirm', { name: st.name }))) { c.stations = c.stations.filter(x => x !== st); S.st = null; changed(); } break;
       case 'total': S.view = 'total'; renderMain(); break;
       case 'exportPlan':
       case 'exportPlanTo':
@@ -459,10 +469,10 @@ const UI = (() => {
         break;
       case 'layout': if (st) showLayout(st); break;
       case 'baseLoad': if (st) loadBase(st, false, !!st.base); break;
-      case 'baseGrant': if (st) IO.grantPlans().then(ok => { if (ok) loadBase(st, false); else toast('Доступ к папке планов не дан.'); }); break;
+      case 'baseGrant': if (st) IO.grantPlans().then(ok => { if (ok) loadBase(st, false); else toast(L('msg.plansAccessDenied')); }); break;
       case 'planDir': $('#planDirInput').click(); break;
-      case 'baseOpen': if (st) loadBase(st, false, true); else alert('Сначала откройте станцию, к которой относится чертёж'); break;
-      case 'baseOff': if (st && confirm('Забыть чертёж-основу? Раскладка будет с нуля.')) { delete st.base; delete st.layoutMode; changed(); } break;
+      case 'baseOpen': if (st) loadBase(st, false, true); else alert(L('msg.openStationFirst')); break;
+      case 'baseOff': if (st && confirm(L('msg.baseOffConfirm'))) { delete st.base; delete st.layoutMode; changed(); } break;
       case 'extensions': showExtensions(); break;
       case 'expand': if (st) showExpand(st); break;
       case 'reload': pickFolder(); break;
@@ -477,13 +487,31 @@ const UI = (() => {
     if (t.id === 'planQ') { renderSide(); return; }
   }
 
+  function applyUiLang(val) {
+    S.settings.uiLang = val;
+    save();
+    I18n.setMode(val);
+    I18n.applyDOM();
+    renderPeriodOpts();
+    if (!S.loaded) {
+      if (lastFolderName && $('#lastFolderBtn')) $('#lastFolderBtn').textContent = L('start.openFolder', { name: lastFolderName });
+      if (startStatus && startStatus.key) statusKey(startStatus.key, startStatus.vars);
+      return;
+    }
+    render();
+    if ($('#extDlg').open) showExtensions();
+    if ($('#layDlg').open && station()) showLayout(station());
+    if ($('#expDlg').open) { const had = !!(EX && EX.result); renderExpand(); if (had) calcExpand(); }
+  }
+
   function onChange(e) {
     const t = e.target, c = cx(), st = station();
+    if (t.id === 'uiLang') { applyUiLang(t.value); return; }
     if (page() && page().change(t, $('#main'))) return;
     if (!page() && t.closest && t.closest('#shipbuild') && st && ShipBuild.change(t, st)) { changed(); return; }
     if (!page() && t.closest && t.closest('#logistics') && st && Logistics.change(t, st)) { changed(); return; }
-    if (t.id === 'cxName' && c) { c.name = t.value || 'Комплекс'; save(); renderSide(); return; }
-    if (t.id === 'stName' && st) { st.name = t.value || 'Станция'; changed(); return; }
+    if (t.id === 'cxName' && c) { c.name = t.value || L('default.complex'); save(); renderSide(); return; }
+    if (t.id === 'stName' && st) { st.name = t.value || L('default.station'); changed(); return; }
     if (t.id === 'stExtend' && st) {
       if (t.checked && !st.base) { t.checked = false; loadBase(st, false); return; }
       st.layoutMode = t.checked ? 'extend' : 'scratch'; changed(); return;
@@ -509,7 +537,7 @@ const UI = (() => {
     if (t.id === 'hull' && st) { st.hull = Math.min(100, Math.max(0, parseFloat(t.value) || 0)); changed(); return; }
     if (t.id === 'period') { S.settings.period = +t.value; changed(); return; }
     if (t.id === 'priceMode') { S.settings.price = t.value; changed(); return; }
-    if (t.id === 'lang') { S.settings.lang = t.value; save(); Terraform.reset(); Game.loadTexts(t.value, () => {}).then(render).catch(err => toast('Ошибка загрузки языка: ' + err.message)); return; }
+    if (t.id === 'lang') { S.settings.lang = t.value; save(); Terraform.reset(); Game.loadTexts(t.value, () => {}).then(render).catch(err => toast(L('err.langLoad', { msg: err.message }))); return; }
   }
 
   async function importCx() {
@@ -526,8 +554,8 @@ const UI = (() => {
         c.id = Planner.uid(); c.stations.forEach(s => (s.id = Planner.uid()));
         S.complexes.push(c); S.cur = c.id; n++;
       }
-      changed(); alert(`Загружено комплексов: ${n}`);
-    } catch (e) { alert('Не удалось прочитать файл: ' + e.message); }
+      changed(); alert(L('msg.loadedComplexes', { n }));
+    } catch (e) { alert(L('msg.readFileErr', { msg: e.message })); }
   }
 
   async function importPlans() {
@@ -535,19 +563,19 @@ const UI = (() => {
     if (!f) return;
     try {
       const plans = IO.parsePlans(await f.text());
-      if (!plans.length) { alert('В файле нет планов'); return; }
+      if (!plans.length) { alert(L('msg.noPlansInFile')); return; }
       const c = Planner.newComplex(f.name.replace(/\.xml$/i, ''));
       // the plan's entries are kept as the base: the layout can then change the plan instead of building from scratch
       c.stations = plans.map(p => { const s = Planner.newStation(p.name); for (const m of p.modules) Planner.addModule(s, m.macro, m.count);
         if (p.base && p.base.length) { s.base = { name: p.name, entries: p.base }; s.layoutMode = 'extend'; } return s; });
       S.complexes.push(c); S.cur = c.id; S.view = 'station'; S.st = null; changed();
-    } catch (e) { alert('Не удалось прочитать план: ' + e.message); }
+    } catch (e) { alert(L('msg.readPlanErr', { msg: e.message })); }
   }
 
   function showExtensions() {
     const d = $('#extDlg');
     d.querySelector('ul').innerHTML = CatFS.extensions.map(e => `<li><label><input type="checkbox" value="${esc(e.id)}" ${e.active ? 'checked' : ''} ${e.hasData ? '' : 'disabled'}>
-      ${esc(e.name)} <small>${esc(e.id)}${e.version ? ' · ' + esc(e.version) : ''}${e.hasData ? '' : ' · нет данных'}</small></label></li>`).join('');
+      ${esc(e.name)} <small>${esc(e.id)}${e.version ? ' · ' + esc(e.version) : ''}${e.hasData ? '' : ' · ' + L('dlg.noData')}</small></label></li>`).join('');
     d.showModal();
   }
 
@@ -565,7 +593,7 @@ const UI = (() => {
       for (const p of Object.values(PAGES)) if (p.reset) p.reset();
       S.gamePlans = await IO.gamePlans().catch(() => []);
       $('#start').hidden = true; $('#app').hidden = false; render();
-    } catch (e) { status('Ошибка загрузки: ' + e.message); }
+    } catch (e) { statusKey('start.loadErr', { msg: e.message }); }
     finally { $('#start').classList.remove('busy'); }
   }
 
@@ -585,7 +613,7 @@ const UI = (() => {
     if (!pick) {
       const own = await IO.readOwnPlan(st);
       if (own.text != null) text = own.text;
-      else { toast(`Не удалось прочитать «${own.name}» из папки планов: ${own.error}. Откройте чертёж кнопкой «Чертёж для достройки (XML)» или сохраните план — сохранённый план станет основой.`); if (S.page === 'stations' && S.view === 'station' && station() === st) renderMain(); return; }
+      else { toast(L('msg.baseReadErr', { name: own.name, err: own.error })); if (S.page === 'stations' && S.view === 'station' && station() === st) renderMain(); return; }
     }
     if (text == null) {
       const f = await IO.pickFile('.xml,application/xml,text/xml');
@@ -594,7 +622,7 @@ const UI = (() => {
     }
     try {
       const plans = IO.parsePlans(text).filter(p => p.base && p.base.length);
-      if (!plans.length) { alert('В файле нет планов с модулями'); return; }
+      if (!plans.length) { alert(L('msg.noModulePlansInFile')); return; }
       const p = plans.find(x => x.name === st.name) || plans[0];
       st.base = { name: p.name, entries: p.base }; st.layoutMode = 'extend';
       for (const m of p.modules) {
@@ -603,18 +631,23 @@ const UI = (() => {
       }
       save();
       if (S.page === 'stations' && S.view === 'station' && station() === st) renderMain();
-      if (preview) showLayout(st); else toast(`Чертёж «${p.name}» взят основой: ${p.base.length} записей останутся на месте.`);
-    } catch (e) { alert('Не удалось прочитать план: ' + e.message); }
+      if (preview) showLayout(st); else toast(L('msg.baseLoaded', { name: p.name, n: p.base.length }));
+    } catch (e) { alert(L('msg.readPlanErr', { msg: e.message })); }
   }
   function savePlanUI(st, change) {
-    toast('Расстановка модулей…');
+    toast(L('msg.layingOut'));
     IO.savePlan(st, change, t => toast(t)).then(r => {
       if (!r) return;
       save();
       if (S.page === 'stations' && S.view === 'station' && station() === st) renderMain(); // the saved plan is the station's base now (io.savePlan)
-      const L = r.L, extra = L ? ` Соединено модулей: ${L.entries.length - L.connectors}${L.connectors ? `, добавлено соединителей: ${L.connectors}` : ''}${L.unplaced.length ? `, не встали: ${L.unplaced.length}` : ''}.` : '';
-      toast((r.where === 'folder' ? `План «${r.name}» сохранён в папку «${r.folder}».` : `План «${r.name}» скачан: положите его в папку профиля игры constructionplan.`) + extra + ' В игре: редактор станции → загрузить план.');
-    }).catch(e => toast('Ошибка сохранения плана: ' + e.message));
+      const L0 = r.L;
+      const extra = L0 ? L('msg.planExtra', {
+        placed: L0.entries.length - L0.connectors,
+        conns: L0.connectors ? L('msg.planConns', { n: L0.connectors }) : '',
+        unplaced: L0.unplaced.length ? L('msg.planUnplaced', { n: L0.unplaced.length }) : '',
+      }) : '';
+      toast((r.where === 'folder' ? L('msg.planSavedFolder', { name: r.name, folder: r.folder }) : L('msg.planSavedDownload', { name: r.name })) + extra + L('msg.planUsage'));
+    }).catch(e => toast(L('msg.planSaveErr', { msg: e.message })));
   }
   // the layout preview: 3D WebGL view (simplified by default, full XMF meshes on demand) + 2D projections
   let layoutSeq = 0, view3d = null, viewMode = 'simple';
@@ -623,19 +656,19 @@ const UI = (() => {
     const seq = ++layoutSeq;
     const d = $('#layDlg');
     closeView3d();
-    $('#layBody').innerHTML = '<p class="hint">Расстановка…</p>';
+    $('#layBody').innerHTML = `<p class="hint">${L('lay.working')}</p>`;
     $('#laySave').disabled = true;
     $('#laySave').onclick = () => { d.close(); savePlanUI(st, false); };
     if (!d.open) d.showModal();
     await StationLoadout.prepare(st);
     if (seq !== layoutSeq || !d.open) return;
-    const L = await Layout.make(st, t => { if (seq === layoutSeq) $('#layBody').innerHTML = `<p class="hint">${esc(t)}</p>`; });
+    const Lay = await Layout.make(st, t => { if (seq === layoutSeq) $('#layBody').innerHTML = `<p class="hint">${esc(t)}</p>`; });
     if (seq !== layoutSeq || !d.open) return;
     $('#laySave').disabled = false;
     const view = (ax, ay, title) => {
-      const xs = L.entries.flatMap(e => [e.box.lo[ax], e.box.hi[ax]]), ys = L.entries.flatMap(e => [e.box.lo[ay], e.box.hi[ay]]);
+      const xs = Lay.entries.flatMap(e => [e.box.lo[ax], e.box.hi[ax]]), ys = Lay.entries.flatMap(e => [e.box.lo[ay], e.box.hi[ay]]);
       const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), pad = 200;
-      const rects = L.entries.map(e => {
+      const rects = Lay.entries.map(e => {
         const m = Game.D.modules.get(e.macro), cls = e.connector ? 'c' : m && (m.class === 'dockarea' || m.class === 'pier' || m.class === 'buildmodule') ? 'd' : m && m.class === 'habitation' ? 'h' : m && m.class === 'storage' ? 's' : 'p';
         const y = -e.box.hi[ay];
         return `<rect class="${cls}" x="${e.box.lo[ax]}" y="${y}" width="${e.box.hi[ax] - e.box.lo[ax]}" height="${e.box.hi[ay] - e.box.lo[ay]}"><title>${esc(Game.moduleName(e.macro))}</title></rect>`;
@@ -643,42 +676,47 @@ const UI = (() => {
       return `<figure><figcaption>${title}</figcaption><svg class="lay" viewBox="${x0 - pad} ${-y1 - pad} ${x1 - x0 + 2 * pad} ${y1 - y0 + 2 * pad}">${rects}</svg></figure>`;
     };
     const km = v => fmt(v / 1000, 1);
-    const ci = L.connectorMacro ? Layout.connectorInfo(L.connectorMacro) : null;
+    const ci = Lay.connectorMacro ? Layout.connectorInfo(Lay.connectorMacro) : null;
     const auto = Layout.stationRace(st);
     const nb = st.base ? st.base.entries.filter(e => !Game.isConnector(e.macro)).length : 0;
-    const modeSel = `<fieldset><legend>Чертёж</legend>${st.base ? `
-        <label class="inl"><input type="radio" name="layMode" value="extend" ${st.layoutMode !== 'scratch' ? 'checked' : ''}> изменить чертёж «${esc(st.base.name)}» (достройка: его ${nb} модулей и соединители остаются на месте, новые пристыковываются к ним)</label><br>
-        <label class="inl"><input type="radio" name="layMode" value="scratch" ${st.layoutMode === 'scratch' ? 'checked' : ''}> строить с нуля</label>
-        <button id="layBaseOff" class="small">забыть чертёж</button>` : '<span class="small">станция раскладывается с нуля</span>'}
-        <button id="layBaseLoad" class="small">${st.base ? 'другой чертёж…' : 'достроить существующий чертёж…'}</button></fieldset>`;
-    const raceSel = `<label class="inl">соединители: <select id="layConnRace"><option value="">авто (${esc(Game.raceName(auto))})</option>${Object.keys(Layout.crosses()).sort((a, b) => Game.raceName(a).localeCompare(Game.raceName(b)))
+    const modeSel = `<fieldset><legend>${L('lay.legend')}</legend>${st.base ? `
+        <label class="inl"><input type="radio" name="layMode" value="extend" ${st.layoutMode !== 'scratch' ? 'checked' : ''}>${L('lay.modeExtend', { name: esc(st.base.name), nb })}</label><br>
+        <label class="inl"><input type="radio" name="layMode" value="scratch" ${st.layoutMode === 'scratch' ? 'checked' : ''}>${L('lay.modeScratch')}</label>
+        <button id="layBaseOff" class="small">${L('lay.baseOff')}</button>` : `<span class="small">${L('lay.scratchNote')}</span>`}
+        <button id="layBaseLoad" class="small">${st.base ? L('lay.baseOther') : L('lay.baseLoad')}</button></fieldset>`;
+    const raceSel = `<label class="inl">${L('lay.connectors')}<select id="layConnRace"><option value="">${L('lay.autoRace', { race: esc(Game.raceName(auto)) })}</option>${Object.keys(Layout.crosses()).sort((a, b) => Game.raceName(a).localeCompare(Game.raceName(b), I18n.locale()))
       .map(r => `<option value="${r}" ${st.connRace === r ? 'selected' : ''}>${esc(Game.raceName(r))}</option>`).join('')}</select></label>`;
-    const has3d = typeof Viewer3D !== 'undefined' && L.entries.length;
+    const has3d = typeof Viewer3D !== 'undefined' && Lay.entries.length;
     if (!has3d && viewMode !== '2d') viewMode = 'simple';
-    $('#layBody').innerHTML = modeSel + (!L.entries.length ? '<p class="hint">Нет модулей с точками стыковки.</p>' : `
-      ${L.base ? `<p class="small">Достройка: ${L.base} записей чертежа без изменений, новых модулей ${L.entries.length - L.base - (L.connectors - L.entries.slice(0, L.base).filter(e => e.connector).length)}, новых соединителей ${L.connectors - L.entries.slice(0, L.base).filter(e => e.connector).length}.${(() => { const miss = baseMissing(st); return miss.length ? ` <span class="warn">В станции меньше модулей, чем в чертеже (${miss.map(x => esc(Game.moduleName(x))).join(', ')}): они всё равно останутся — чертёж не меняется.</span>` : ''; })()}</p>` : ''}
-      <p>${raceSel}${ci ? ` <span class="small">${esc(ci.name)}${ci.owners.length ? ' · чертёж: ' + esc(ci.owners.map(o => Game.factionName(o)).join(', ')) : ''}</span>` : ''}</p>
-      <p>Модулей: ${L.entries.length - L.connectors}${L.connectors ? ` + соединителей ${L.connectors} (${esc(ci ? ci.name : L.connectorMacro)}${ci && ci.price ? `, ≈ ${fmt(ci.price.avg * L.connectors)} Кр` : ''})` : ''} · размер ${km(L.size[0])} × ${km(L.size[1])} × ${km(L.size[2])} км (X × высота × Z)${Math.max(...L.size) > 20000 ? ' <span class="warn">· превышает участок X4 (20×20×20 км)</span>' : ''}
-        ${L.unplaced.length ? `<br><span class="warn">Не встали: ${L.unplaced.map(m => esc(Game.moduleName(m))).join(', ')} — их надо поставить в редакторе станции.</span>` : ''}</p>
+    const baseConns = Lay.base ? Lay.entries.slice(0, Lay.base).filter(e => e.connector).length : 0;
+    const newConns = Lay.connectors - baseConns;
+    const newMods = Lay.entries.length - Lay.base - newConns;
+    const connCost = ci && ci.price ? `, ≈ ${fmt(ci.price.avg * Lay.connectors)} ${L('unit.cr')}` : '';
+    const statsConns = Lay.connectors ? L('lay.statsConns', { n: Lay.connectors, name: esc(ci ? ci.name : Lay.connectorMacro), cost: connCost }) : '';
+    $('#layBody').innerHTML = modeSel + (!Lay.entries.length ? `<p class="hint">${L('lay.noDockable')}</p>` : `
+      ${Lay.base ? `<p class="small">${L('lay.extendSummary', { base: Lay.base, newMods, newConns })}${(() => { const miss = baseMissing(st); return miss.length ? ` <span class="warn">${L('lay.baseMissing', { mods: miss.map(x => esc(Game.moduleName(x))).join(', ') })}</span>` : ''; })()}</p>` : ''}
+      <p>${raceSel}${ci ? ` <span class="small">${esc(ci.name)}${ci.owners.length ? ' · ' + L('common.blueprint') + esc(ci.owners.map(o => Game.factionName(o)).join(', ')) : ''}</span>` : ''}</p>
+      <p>${L('lay.statsLine', { mods: Lay.entries.length - Lay.connectors, conns: statsConns, x: km(Lay.size[0]), y: km(Lay.size[1]), z: km(Lay.size[2]) })}${Math.max(...Lay.size) > 20000 ? ` <span class="warn">${L('lay.plotWarn')}</span>` : ''}
+        ${Lay.unplaced.length ? `<br><span class="warn">${L('lay.unplacedWarn', { mods: Lay.unplaced.map(m => esc(Game.moduleName(m))).join(', ') })}</span>` : ''}</p>
       <div class="laybar">
         <span class="laytabs">
-          <button data-lview="simple" class="${viewMode === 'simple' ? 'on' : ''}">3D (упрощённый)</button>
-          <button data-lview="full" class="${viewMode === 'full' ? 'on' : ''}" title="Загрузить настоящие 3D-меши (.xmf) из архивов игры">3D (модели из игры)</button>
-          <button data-lview="2d" class="${viewMode === '2d' ? 'on' : ''}">2D (сверху и сбоку)</button>
+          <button data-lview="simple" class="${viewMode === 'simple' ? 'on' : ''}">${L('lay.viewSimple')}</button>
+          <button data-lview="full" class="${viewMode === 'full' ? 'on' : ''}" title="${esc(L('lay.viewFullTitle'))}">${L('lay.viewFull')}</button>
+          <button data-lview="2d" class="${viewMode === '2d' ? 'on' : ''}">${L('lay.view2d')}</button>
         </span>
         <span id="lay3dCtl" ${viewMode === '2d' ? 'hidden' : ''}>
-          <button data-lcam="iso">3D</button><button data-lcam="top">Сверху</button><button data-lcam="side">Сбоку</button>
-          <label class="inl small"><input type="checkbox" id="layBoxes"> габариты</label>
-          <label class="inl small"><input type="checkbox" id="layGrid" checked> сетка</label>
+          <button data-lcam="iso">${L('lay.camIso')}</button><button data-lcam="top">${L('lay.camTop')}</button><button data-lcam="side">${L('lay.camSide')}</button>
+          <label class="inl small"><input type="checkbox" id="layBoxes"> ${L('lay.boxes')}</label>
+          <label class="inl small"><input type="checkbox" id="layGrid" checked> ${L('lay.grid')}</label>
           <span id="lay3dStatus" class="small"></span>
         </span>
       </div>
-      <div id="lay3dWrap" ${viewMode === '2d' ? 'hidden' : ''}><canvas id="lay3d" class="lay3d"></canvas><p class="small">ЛКМ: поворот · колесо: масштаб · ПКМ / Shift+ЛКМ: сдвиг</p></div>
-      <div id="lay2dWrap" class="lays" ${viewMode === '2d' ? '' : 'hidden'}>${view(0, 2, 'Сверху')}${view(0, 1, 'Сбоку')}</div>
-      <p class="small"><span class="lg"><i class="p"></i>производство</span> <span class="lg"><i class="h"></i>жильё</span> <span class="lg"><i class="s"></i>склады</span> <span class="lg"><i class="d"></i>доки и верфи</span> <span class="lg"><i class="c"></i>соединители</span>
-        · Стыки выравниваются точно по осям точек соединения (yaw/pitch/roll как в планах игры).</p>`);
+      <div id="lay3dWrap" ${viewMode === '2d' ? 'hidden' : ''}><canvas id="lay3d" class="lay3d"></canvas><p class="small">${L('lay.controls')}</p></div>
+      <div id="lay2dWrap" class="lays" ${viewMode === '2d' ? '' : 'hidden'}>${view(0, 2, L('lay.topView'))}${view(0, 1, L('lay.sideView'))}</div>
+      <p class="small"><span class="lg"><i class="p"></i>${L('lay.lgProd')}</span> <span class="lg"><i class="h"></i>${L('lay.lgHab')}</span> <span class="lg"><i class="s"></i>${L('lay.lgStore')}</span> <span class="lg"><i class="d"></i>${L('lay.lgDock')}</span> <span class="lg"><i class="c"></i>${L('lay.lgConn')}</span>
+        ${L('lay.snapNote')}</p>`);
     if (has3d) {
-      view3d = Viewer3D.createViewport($('#lay3d'), L);
+      view3d = Viewer3D.createViewport($('#lay3d'), Lay);
       const applyMode = m => {
         viewMode = m;
         d.querySelectorAll('[data-lview]').forEach(b => b.classList.toggle('on', b.dataset.lview === m));
@@ -686,13 +724,13 @@ const UI = (() => {
         $('#lay3dCtl').hidden = m === '2d';
         $('#lay2dWrap').hidden = m !== '2d';
         if (m === '2d') return;
-        if (!view3d) { $('#lay3dStatus').textContent = 'WebGL2 недоступен'; return; }
-        $('#lay3dStatus').textContent = m === 'full' ? 'Загрузка моделей из игры…' : '';
+        if (!view3d) { $('#lay3dStatus').textContent = L('lay.noWebGL'); return; }
+        $('#lay3dStatus').textContent = m === 'full' ? L('lay.loadingMeshes') : '';
         view3d.setMode(m, (done, total) => {
           if (seq === layoutSeq && d.open && viewMode === 'full') {
-            $('#lay3dStatus').textContent = done < total ? `Модели: ${done} из ${total}` : '';
+            $('#lay3dStatus').textContent = done < total ? L('lay.meshesProgress', { done, total }) : '';
           }
-        }).catch(() => { if ($('#lay3dStatus')) $('#lay3dStatus').textContent = 'Ошибка загрузки 3D-мешей'; });
+        }).catch(() => { if ($('#lay3dStatus')) $('#lay3dStatus').textContent = L('lay.meshesErr'); });
       };
       d.querySelectorAll('[data-lview]').forEach(b => { b.onclick = () => applyMode(b.dataset.lview); });
       d.querySelectorAll('[data-lcam]').forEach(b => { b.onclick = () => view3d && view3d.setCamera(b.dataset.lcam); });
@@ -701,7 +739,7 @@ const UI = (() => {
       if (viewMode !== '2d') applyMode(viewMode);
     }
     d.querySelectorAll('[name=layMode]').forEach(r => { r.onchange = () => { st.layoutMode = r.value; save(); showLayout(st); }; });
-    if ($('#layBaseOff')) $('#layBaseOff').onclick = () => { if (confirm('Забыть чертёж-основу? Раскладка будет с нуля.')) { delete st.base; delete st.layoutMode; save(); showLayout(st); } };
+    if ($('#layBaseOff')) $('#layBaseOff').onclick = () => { if (confirm(L('msg.baseOffConfirm'))) { delete st.base; delete st.layoutMode; save(); showLayout(st); } };
     $('#layBaseLoad').onclick = () => loadBase(st, true, !!st.base);
     if ($('#layConnRace')) $('#layConnRace').onchange = e => { st.connRace = e.target.value || null; save(); showLayout(st); };
     $('#laySave').onclick = () => { d.close(); savePlanUI(st, false); };
@@ -718,33 +756,34 @@ const UI = (() => {
   }
   function renderExpand() {
     const o = EX.opt;
-    const raceSel = (id, races, val) => `<select id="${id}">${races.sort((a, b) => Game.raceName(a).localeCompare(Game.raceName(b))).map(r => `<option value="${r}" ${r === val ? 'selected' : ''}>${esc(Game.raceName(r))}</option>`).join('')}</select>`;
-    const res = [...o.resources.values()].sort((a, b) => (a.ref === 'workforce') - (b.ref === 'workforce') || Game.wareName(a.id).localeCompare(Game.wareName(b.id)));
+    const loc = I18n.locale();
+    const raceSel = (id, races, val) => `<select id="${id}">${races.sort((a, b) => Game.raceName(a).localeCompare(Game.raceName(b), loc)).map(r => `<option value="${r}" ${r === val ? 'selected' : ''}>${esc(Game.raceName(r))}</option>`).join('')}</select>`;
+    const res = [...o.resources.values()].sort((a, b) => (a.ref === 'workforce') - (b.ref === 'workforce') || Game.wareName(a.id).localeCompare(Game.wareName(b.id), loc));
     $('#expBody').innerHTML = `
-      <fieldset><legend><label><input type="checkbox" id="exWf" ${o.workforce ? 'checked' : ''}> Жильё для рабочих</label></legend>
-        Раса жильцов ${raceSel('exHabRace', Expand.habRaces(), o.habRace)}</fieldset>
-      ${o.shipMods ? `<fieldset><legend><label><input type="checkbox" id="exShipMods" ${o.shipMods.on ? 'checked' : ''}> Модули верфи для заказанных кораблей</label></legend>
-        ${o.shipMods.list.length ? 'Не хватает: ' + o.shipMods.list.map(([m, n]) => esc(Game.moduleName(m)) + ' ×' + n).join(', ') + '. Ресурсы кораблей и их цепочки — в «Производстве недостающих товаров».' : 'Модулей верфи хватает; ресурсы кораблей и их цепочки — в «Производстве недостающих товаров».'}</fieldset>` : ''}
-      ${o.alloy ? `<fieldset><legend><label><input type="checkbox" id="exAlloy" ${o.alloy.on ? 'checked' : ''}> Аллографен для верфи</label></legend>
-        На станции есть модули строительства или обслуживания кораблей: модулей «${esc(Game.moduleName(o.alloy.macro))}» не меньше
+      <fieldset><legend><label><input type="checkbox" id="exWf" ${o.workforce ? 'checked' : ''}> ${L('exp.wfLegend')}</label></legend>
+        ${L('exp.wfRace')} ${raceSel('exHabRace', Expand.habRaces(), o.habRace)}</fieldset>
+      ${o.shipMods ? `<fieldset><legend><label><input type="checkbox" id="exShipMods" ${o.shipMods.on ? 'checked' : ''}> ${L('exp.shipModsLegend')}</label></legend>
+        ${o.shipMods.list.length ? L('exp.shipModsLack', { list: o.shipMods.list.map(([m, n]) => esc(Game.moduleName(m)) + ' ×' + n).join(', ') }) : L('exp.shipModsOk')}</fieldset>` : ''}
+      ${o.alloy ? `<fieldset><legend><label><input type="checkbox" id="exAlloy" ${o.alloy.on ? 'checked' : ''}> ${L('exp.alloyLegend')}</label></legend>
+        ${L('exp.alloyBody', { mod: esc(Game.moduleName(o.alloy.macro)) })}
         <input type="number" id="exAlloyN" min="1" max="50" step="1" value="${esc(o.alloy.n)}" style="width:4em">
-        (уже стоящие считаются), с цепочкой: металлолом ха'ак, энергия; обломки ха'ак — буксирами, нивидий — шахтёрами.
-        <div class="small">Аллографен — универсальная замена любых деталей при постройке кораблей (курс замены задан в движке игры).
-        ${o.alloy.full ? `Заказанные корабли расходуют ресурсов на ${fmt(o.alloy.value)} Кр/ч: заменить их все по стоимости — около ${o.alloy.full} модулей.` : 'Укажите корабли в блоке строительства — будет оценка, сколько модулей заменят их ресурсы.'}</div></fieldset>` : ''}
-      <fieldset><legend><label><input type="checkbox" id="exRes" ${o.resourcesOn ? 'checked' : ''}> Производство недостающих товаров</label></legend>
-        <div class="small" style="margin-bottom:4px"><label class="inl">Запас первичных переработчиков (руда, газ, лёд, лом): <input type="number" id="exPriRes" min="0" max="100" step="5" value="${esc(o.primaryReserve)}" style="width:4em">%</label></div>
+        ${L('exp.alloyAfterCount', { mod: esc(Game.moduleName(o.alloy.macro)) })}
+        <div class="small">${L('exp.alloyHint')}
+        ${o.alloy.full ? L('exp.alloyEst', { val: fmt(o.alloy.value), n: o.alloy.full }) : L('exp.alloyNoOrders')}</div></fieldset>` : ''}
+      <fieldset><legend><label><input type="checkbox" id="exRes" ${o.resourcesOn ? 'checked' : ''}> ${L('exp.resLegend')}</label></legend>
+        <div class="small" style="margin-bottom:4px"><label class="inl">${L('exp.priReserve')} <input type="number" id="exPriRes" min="0" max="100" step="5" value="${esc(o.primaryReserve)}" style="width:4em">%</label></div>
         ${res.length ? `<table class="grid"><tbody>${res.map(x => `<tr><td><input type="checkbox" data-exr="${esc(x.id)}" ${x.enabled ? 'checked' : ''}></td>
-          <td class="nm">${esc(Game.wareName(x.id))}${x.ref === 'workforce' ? ' <small>(рабочим)</small>' : x.ref === 'alloy' ? ' <small>(аллографен)</small>' : ''}</td>
+          <td class="nm">${esc(Game.wareName(x.id))}${x.ref === 'workforce' ? ` <small>${L('exp.refWorkforce')}</small>` : x.ref === 'alloy' ? ` <small>${L('exp.refAlloy')}</small>` : ''}</td>
           <td>${x.methods.length > 1 ? `<select data-exm="${esc(x.id)}">${x.methods.map(m => `<option value="${esc(m)}" ${m === x.method ? 'selected' : ''}>${esc(Game.text(Game.production(x.id, m).name) || m)}</option>`).join('')}</select>` : esc(Game.text(Game.production(x.id, x.method).name) || x.method)}</td>
-          <td class="small">${(() => { const fm = Expand.factory(x.id, x.method); return fm ? esc(Game.moduleName(fm.macro)) + (fm.owners && fm.owners.length ? ` <span title="Кто продаёт чертёж">· чертёж: ${esc(fm.owners.map(o => Game.factionName(o)).join(', '))}</span>` : '') : ''; })()}</td></tr>`).join('')}</tbody></table>` : '<p class="hint">Недостающих товаров нет.</p>'}</fieldset>
-      <fieldset><legend><label><input type="checkbox" id="exSt" ${o.storagesOn ? 'checked' : ''}> Склады</label></legend>
-        запас на <input type="number" id="exStHours" min="1" max="48" step="1" value="${esc(o.storageHours)}" style="width:4em"> ч потока каждого товара (не меньше 5000 м³ на товар) + место под разгрузку двух больших трюмов, если тип груза привозят корабли<br>
-        Раса складов ${raceSel('exStRace', Expand.storageRaces(), o.storageRace)}
-        ${o.transports.map(t => `<label class="inl"><input type="checkbox" data-ext="${esc(t.id)}" ${t.enabled ? 'checked' : ''}> ${esc(TRANSPORT[t.id] || t.id)}</label>`).join('')}</fieldset>
-      <fieldset><legend>Стыковка (если на станции её нет)</legend>
-        <label class="inl"><input type="checkbox" id="exDock" ${o.dockOn ? 'checked' : ''}> док для S/M</label>
-        <label class="inl"><input type="checkbox" id="exPier" ${o.pierOn ? 'checked' : ''}> причал для L/XL</label>
-        <span class="inl">раса ${raceSel('exDockRace', Expand.dockRaces(), o.dockRace)}</span></fieldset>`;
+          <td class="small">${(() => { const fm = Expand.factory(x.id, x.method); return fm ? esc(Game.moduleName(fm.macro)) + (fm.owners && fm.owners.length ? ` <span title="${esc(L('exp.bpOwnerTitle'))}">· ${L('common.blueprint')}${esc(fm.owners.map(o => Game.factionName(o)).join(', '))}</span>` : '') : ''; })()}</td></tr>`).join('')}</tbody></table>` : `<p class="hint">${L('exp.noDeficit')}</p>`}</fieldset>
+      <fieldset><legend><label><input type="checkbox" id="exSt" ${o.storagesOn ? 'checked' : ''}> ${L('exp.storeLegend')}</label></legend>
+        ${L('exp.storeReserve', { input: `<input type="number" id="exStHours" min="1" max="48" step="1" value="${esc(o.storageHours)}" style="width:4em">` })}<br>
+        ${L('exp.storeRace')} ${raceSel('exStRace', Expand.storageRaces(), o.storageRace)}
+        ${o.transports.map(t => `<label class="inl"><input type="checkbox" data-ext="${esc(t.id)}" ${t.enabled ? 'checked' : ''}> ${esc(trName(t.id))}</label>`).join('')}</fieldset>
+      <fieldset><legend>${L('exp.dockLegend')}</legend>
+        <label class="inl"><input type="checkbox" id="exDock" ${o.dockOn ? 'checked' : ''}> ${L('exp.dockSM')}</label>
+        <label class="inl"><input type="checkbox" id="exPier" ${o.pierOn ? 'checked' : ''}> ${L('exp.pierLXL')}</label>
+        <span class="inl">${L('exp.dockRace')} ${raceSel('exDockRace', Expand.dockRaces(), o.dockRace)}</span></fieldset>`;
   }
   function readExpand() {
     const o = EX.opt, d = $('#expDlg');
@@ -767,9 +806,9 @@ const UI = (() => {
     const a = [...EX.result.added];
     const r = Planner.calcStation(EX.result.station, S.settings.period);
     const neg = [...r.balance.values()].filter(b => b.net < 0);
-    $('#expResult').innerHTML = `<h3>Будет добавлено</h3>${a.length ? `<table class="grid"><tbody>${a.map(([m, n]) => `<tr><td class="nm">${esc(Game.moduleName(m))}</td><td>+${n}</td></tr>`).join('')}</tbody></table>` : '<p class="hint">Добавлять нечего.</p>'}
-      <p class="small">После достройки: рабочих ${fmt(r.workers)} из ${fmt(r.need)}, мест ${fmt(r.capacity)}, доход ${fmt(r.value[S.settings.price])} Кр в ${PERIODS.find(p => p[0] == S.settings.period)[1]}.
-      ${neg.length ? 'Остаются в минусе: ' + neg.map(b => esc(Game.wareName(b.id))).join(', ') + '.' : 'Минусов нет.'}</p>
+    $('#expResult').innerHTML = `<h3>${L('exp.willAdd')}</h3>${a.length ? `<table class="grid"><tbody>${a.map(([m, n]) => `<tr><td class="nm">${esc(Game.moduleName(m))}</td><td>+${n}</td></tr>`).join('')}</tbody></table>` : `<p class="hint">${L('exp.nothingAdd')}</p>`}
+      <p class="small">${L('exp.afterSummary', { w: fmt(r.workers), need: fmt(r.need), cap: fmt(r.capacity), val: fmt(r.value[S.settings.price]), per: periodName(S.settings.period) })}
+      ${neg.length ? L('exp.stillNeg', { wares: neg.map(b => esc(Game.wareName(b.id))).join(', ') }) : L('exp.noNeg')}</p>
       ${EX.result.notes.map(n => `<p class="warn">${esc(n)}</p>`).join('')}`;
     $('#expApply').disabled = !a.length;
   }
@@ -782,6 +821,11 @@ const UI = (() => {
   }
 
   function init() {
+    I18n.applyDOM();
+    $('#uiLang').value = S.settings.uiLang;
+    $('#lang').value = S.settings.lang;
+    renderPeriodOpts();
+    $('#priceMode').value = S.settings.price;
     $('#layClose').onclick = () => { closeView3d(); $('#layDlg').close(); };
     $('#layDlg').addEventListener('close', closeView3d);
     $('#expCalc').onclick = calcExpand;
@@ -793,18 +837,16 @@ const UI = (() => {
       if ((e.target.id === 'exHabRace' || e.target.matches('[data-exm]')) && EX) { readExpand(); EX.opt = Expand.options(EX.st, EX.opt); renderExpand(); }
     });
     $('#pickBtn').onclick = pickFolder;
-    $('#altPickBtn').onclick = e => { e.preventDefault(); $('#dirInput').click(); };
     if (!window.showDirectoryPicker) $('#altPick').hidden = true;
     $('#dirInput').onchange = e => { if (e.target.files.length) startLoad([...e.target.files]); };
     $('#planDirInput').onchange = e => {
       const n = IO.setPlanFiles([...e.target.files]); e.target.value = '';
       const st = station();
-      toast(n ? `Папка чертежей: ${n} планов. «Достройка» берёт чертёж станции из неё до перезагрузки страницы.` : 'В выбранной папке нет XML-планов.');
+      toast(n ? L('msg.planDirResult', { n }) : L('msg.planDirEmpty'));
       if (n && st && !st.base) loadBase(st, false);
     };
     $('#extApply').onclick = applyExtensions;
     $('#extCancel').onclick = () => $('#extDlg').close();
-    $('#lang').value = S.settings.lang;
     document.addEventListener('click', onClick);
     document.addEventListener('input', onInput);
     document.addEventListener('change', onChange);
@@ -817,10 +859,10 @@ const UI = (() => {
 
   // startLoad is also the entry for a list of File objects from elsewhere (drag and drop, tests)
   // a complex made elsewhere (the savegame page): kept and shown in the planner
-  function addComplex(c) { S.complexes.push(c); S.cur = c.id; S.st = null; S.view = 'station'; S.page = 'stations'; save(); render(); toast(`Комплекс «${c.name}»: станций ${c.stations.length}`); }
+  function addComplex(c) { S.complexes.push(c); S.cur = c.id; S.st = null; S.view = 'station'; S.page = 'stations'; save(); render(); toast(L('msg.complexAdded', { name: c.name, n: c.stations.length })); }
 
   // the sunlight of a sector (map page) for the current station
-  function setSunlight(pc) { const c = cx(), st = station(); if (!st) { toast('Нет текущей станции'); return; } st.sunlight = pc; save(); toast(`Солнце ${pc}% → ${c.name} / ${st.name}`); }
+  function setSunlight(pc) { const c = cx(), st = station(); if (!st) { toast(L('msg.noCurrentSt')); return; } st.sunlight = pc; save(); toast(L('msg.sunSet', { pc, cx: c.name, st: st.name })); }
 
   return { init, S, active, load: startLoad, addComplex, setSunlight };
 })();

@@ -200,7 +200,7 @@ const Expand = (() => {
     const notes = [];
     const add = (m, n = 1) => { if (n <= 0) return; Planner.addModule(work, m.macro, n); added.set(m.macro, (added.get(m.macro) || 0) + n); };
     const habs = opt.workforce ? habitations(opt.habRace) : [];
-    if (opt.workforce && !habs.length) notes.push(`Нет жилых модулей расы ${Game.raceName(opt.habRace)}`);
+    if (opt.workforce && !habs.length) notes.push(I18n.t('exp.noHabs', { race: Game.raceName(opt.habRace) }));
     const doHabs = () => {
       if (!habs.length) return false;
       let r = Planner.calcStation(work, 3600), changed = false, guard = 0;
@@ -253,7 +253,7 @@ const Expand = (() => {
           const amount = own && own.q.amount != null ? own.q.amount : p.amount;
           const out = Math.trunc(Math.round(amount * eff * 1e9) / 1e9) * (3600 / sumTime) * (m.queueAmount || 1);
           if (out <= 0) {
-            const note = `«${Game.wareName(res.id)}»: ${Game.moduleName(m.macro)} ничего не производит (солнце ${fmtPct(sun)}%, корпус ${fmtPct(hull)}%), модули не добавлены`;
+            const note = I18n.t('exp.zeroOut', { ware: Game.wareName(res.id), mod: Game.moduleName(m.macro), sun: fmtPct(sun), hull: fmtPct(hull) });
             if (!notes.includes(note)) notes.push(note);
             continue;
           }
@@ -278,14 +278,14 @@ const Expand = (() => {
           if (cap >= demand && cap > 0) continue;
           let list = storages(opt.storageRace, t.id);
           if (!list.length) list = storages(null, t.id);
-          if (!list.length) { notes.push(`Нет складов для «${t.id}»`); off.add(t.id); continue; }
+          if (!list.length) { notes.push(I18n.t('exp.noStore', { tr: I18n.t('tr.' + t.id) })); off.add(t.id); continue; }
           let left = Math.max(demand - cap, 1), guard = 0;
           while (left > 0 && guard++ < 200) { const s = pick(list, x => x.cargoMax, left); add(s); left -= s.cargoMax; }
           changed = true;
         }
       }
     }
-    if (iter >= 60) notes.push('Расчёт остановлен после 60 шагов: проверьте цепочку товаров.');
+    if (iter >= 60) notes.push(I18n.t('exp.maxIter'));
     // as ApplyStationExpanding: the habitations and storages added step by step are packed again from the final need
     const repack = cls => {
       for (const [mac, n] of [...added]) {
@@ -334,7 +334,7 @@ const Expand = (() => {
       needL = Math.max(1, needL + PIER_RESERVE);
     } else {
       needM = 1; needL = 1;
-      notes.push('Данные кораблей не загружены: доки и причалы по одному (откройте блок «Грузовики, шахтёры и буксиры»)');
+      notes.push(I18n.t('exp.noShipData'));
     }
     const fill = (kind, have, need, msg) => {
       let list = dockModules(opt.dockRace, kind).length ? dockModules(opt.dockRace, kind) : dockModules(null, kind);
@@ -345,14 +345,14 @@ const Expand = (() => {
       while (have() < need && guard++ < 100) add(list[0]);
     };
     if (opt.dockOn) {
-      fill('dock', () => pads().m || 0, needM, 'Не найден док с местами M');
-      notes.push(`Доки: мест M нужно ${needM}` + (Ships.api.loaded ? ` (кораблей M станции ${Math.max(0, needM - DOCK_RESERVE)} + запас ${DOCK_RESERVE})` : ''));
+      fill('dock', () => pads().m || 0, needM, I18n.t('exp.noDockM'));
+      notes.push(I18n.t('exp.docksNote', { need: needM, det: Ships.api.loaded ? I18n.t('exp.docksDet', { ships: Math.max(0, needM - DOCK_RESERVE), res: DOCK_RESERVE }) : '' }));
     }
     if (opt.pierOn) {
-      fill('pier', () => pads().l || 0, needL, 'Не найден причал для L/XL');
-      notes.push(`Причалы: мест L/XL нужно ${needL}` + (Ships.api.loaded ? ` (кораблей L станции ${Math.max(0, needL - PIER_RESERVE)} + запас ${PIER_RESERVE})` : ''));
+      fill('pier', () => pads().l || 0, needL, I18n.t('exp.noPierL'));
+      notes.push(I18n.t('exp.piersNote', { need: needL, det: Ships.api.loaded ? I18n.t('exp.piersDet', { ships: Math.max(0, needL - PIER_RESERVE), res: PIER_RESERVE }) : '' }));
     }
-    if (usedPriReserve) notes.push(`Первичные переработчики (руда, газ, лёд, лом): рассчитаны с запасом +${priReservePct}%`);
+    if (usedPriReserve) notes.push(I18n.t('exp.priReserveNote', { pct: priReservePct }));
     refreshLoadout();
     return { added, station: work, notes };
   }

@@ -17,11 +17,13 @@
 const Planner = (() => {
   const uid = () => Math.random().toString(36).slice(2, 10);
 
+  const defStr = (k, vars) => (typeof I18n !== 'undefined' ? I18n.t(k, vars) : k);
+
   function newStation(name) {
-    return { id: uid(), name: name || 'Станция', modules: [], workers: null, sunlight: 100, hull: 100 };
+    return { id: uid(), name: name || defStr('default.station'), modules: [], workers: null, sunlight: 100, hull: 100 };
   }
   function newComplex(name) {
-    return { id: uid(), name: name || 'Комплекс', stations: [newStation('Станция 1')], created: Date.now() };
+    return { id: uid(), name: name || defStr('default.complex'), stations: [newStation(defStr('default.stationN', { n: 1 }))], created: Date.now() };
   }
 
   // ---------- clean-up of complexes from a JSON file or localStorage ----------
@@ -50,7 +52,7 @@ const Planner = (() => {
   function normStation(s, i) {
     if (!isObj(s)) return null;
     const st = {
-      id: idOr(s.id), name: strOr(s.name, 'Станция ' + (i + 1)),
+      id: idOr(s.id), name: strOr(s.name, defStr('default.stationN', { n: i + 1 })),
       modules: (Array.isArray(s.modules) ? s.modules : []).filter(m => isObj(m) && m.macro != null && !isObj(m.macro))
         .map(m => ({ macro: String(m.macro), count: Math.floor(numOr(m.count, 1, 0)), enabled: m.enabled !== false })),
       workers: numOr(s.workers, null, 0) == null ? null : Math.floor(numOr(s.workers, null, 0)), // not a number: the default (the need)
@@ -93,8 +95,8 @@ const Planner = (() => {
   // a complex (or null when it is not one); the ids are kept (Ui gives new ones to imported complexes)
   function normComplex(c) {
     if (!isObj(c) || !Array.isArray(c.stations)) return null;
-    const out = { id: idOr(c.id), name: strOr(c.name, 'Комплекс'), stations: c.stations.map(normStation).filter(Boolean), created: numOr(c.created, Date.now()) };
-    if (!out.stations.length) out.stations.push(newStation('Станция 1'));
+    const out = { id: idOr(c.id), name: strOr(c.name, defStr('default.complex')), stations: c.stations.map(normStation).filter(Boolean), created: numOr(c.created, Date.now()) };
+    if (!out.stations.length) out.stations.push(newStation(defStr('default.stationN', { n: 1 })));
     return out;
   }
 

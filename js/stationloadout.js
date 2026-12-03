@@ -9,16 +9,17 @@
 'use strict';
 
 const StationLoadout = (() => {
-  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const fmt = (v, d = 0) => (v == null || isNaN(v) ? '' : Number(v).toLocaleString('ru-RU', { minimumFractionDigits: d, maximumFractionDigits: d }));
-  const MODES = { none: 'без оснащения', mk1: 'Mk1', mk2: 'Mk2', best: 'лучшее' };
+  const esc = I18n.esc;
+  const fmt = (v, d = 0) => I18n.fmt(v, d);
+  const T = (k, v) => I18n.t(k, v);
+  const modes = () => ({ none: T('sl.none'), mk1: 'Mk1', mk2: 'Mk2', best: T('sl.best') });
   let loading = '';
 
   const ready = () => Ships.api.loaded && Military.api.items().length > 0;
 
   async function ensure(rerender) {
     if (ready() || loading) return;
-    loading = 'Загрузка щитов и турелей…';
+    loading = T('sl.loading');
     try {
       await Ships.api.load(t => { loading = t; });
       await Military.api.load(t => { loading = t; });
@@ -88,19 +89,19 @@ const StationLoadout = (() => {
     const c = st.loadoutCalc;
     let sum = '';
     if (lo.mode !== 'none') {
-      if (!ready()) sum = `<span class="small">${esc(loading || 'Нужны данные щитов и турелей…')}</span>`;
+      if (!ready()) sum = `<span class="small">${esc(loading || T('sl.needData'))}</span>`;
       else if (c) {
         const items = Object.entries(c.count).sort((a, b) => b[1] - a[1]).map(([m, n]) => `${esc(Game.text((Military.api.items().find(x => x.macro === m) || Ships.api.shields().find(x => x.macro === m) || {}).name) || m)} ×${n}`);
-        sum = `<span class="small">${items.length ? items.join(', ') : 'на модулях станции нет слотов'}${c.price.avg ? ` · ${fmt(c.price[(UI.S.settings || {}).price || 'avg'])} Кр` : ''}</span>`;
+        sum = `<span class="small">${items.length ? items.join(', ') : T('sl.noSlots')}${c.price.avg ? ` · ${fmt(c.price[(UI.S.settings || {}).price || 'avg'])} ${T('unit.cr')}` : ''}</span>`;
       }
     }
-    return `<div class="ldrow"><label>Оснащение станции <select id="ldMode">${Object.entries(MODES).map(([k, v]) => `<option value="${k}" ${lo.mode === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
-      ${lo.mode !== 'none' ? `<label title="В каждом модуле одна группа турелей - с управляемыми ракетами (ракеты станция закупает сама)"><input type="checkbox" id="ldMissile" ${lo.missile !== false ? 'checked' : ''}> ракетная турель</label>` : ''}
-      ${lo.mode !== 'none' ? `<label>раса <select id="ldRace">${races.map(r => `<option value="${esc(r)}" ${lo.race === r ? 'selected' : ''}>${esc(Game.raceName(r))}</option>`).join('')}</select></label>` : ''}
+    return `<div class="ldrow"><label>${T('sl.title')} <select id="ldMode">${Object.entries(modes()).map(([k, v]) => `<option value="${k}" ${lo.mode === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+      ${lo.mode !== 'none' ? `<label title="${esc(T('sl.missileTitle'))}"><input type="checkbox" id="ldMissile" ${lo.missile !== false ? 'checked' : ''}> ${T('sl.missile')}</label>` : ''}
+      ${lo.mode !== 'none' ? `<label>${T('lg.race')} <select id="ldRace">${races.map(r => `<option value="${esc(r)}" ${lo.race === r ? 'selected' : ''}>${esc(Game.raceName(r))}</option>`).join('')}</select></label>` : ''}
       ${sum}</div>
-      ${lo.mode !== 'none' ? `<div class="ldrow small">расход станции в час: <label title="Управляемые ракеты (M), которые станция строит для своих ракетных турелей из компонентов ракет, энергии и смарт-чипов">ракет <input type="number" id="ldMisRate" min="0" max="10000" step="1" value="${esc(misRate(st))}" style="width:5em"></label>
-        <label title="Оборонные дроны, которые станция строит взамен потерянных из компонентов дронов, энергии и смарт-чипов">дронов обороны <input type="number" id="ldDroneRate" min="0" max="1000" step="1" value="${esc(droneRate(st))}" style="width:4em"></label>
-        <span>— их сырьё идёт в баланс, автодостройка добавит производство</span></div>` : ''}`;
+      ${lo.mode !== 'none' ? `<div class="ldrow small">${T('sl.rateHeader')} <label title="${esc(T('sl.missilesTitle'))}">${T('sl.missiles')} <input type="number" id="ldMisRate" min="0" max="10000" step="1" value="${esc(misRate(st))}" style="width:5em"></label>
+        <label title="${esc(T('sl.dronesTitle'))}">${T('sl.drones')} <input type="number" id="ldDroneRate" min="0" max="1000" step="1" value="${esc(droneRate(st))}" style="width:4em"></label>
+        <span>${T('sl.rateNote')}</span></div>` : ''}`;
   }
   // the station's own consumption per hour (the player, 2026-11-20: missile turrets need missile components, the defence
   // drone components): defaults 4 missiles an hour per missile turret, 2 defence drones an hour for an armed station
@@ -142,5 +143,5 @@ const StationLoadout = (() => {
     return compute(st);
   }
 
-  return { compute, prepare, html, ensure, ready, upgradesXml, supply, MODES };
+  return { compute, prepare, html, ensure, ready, upgradesXml, supply, get MODES() { return modes(); } };
 })();

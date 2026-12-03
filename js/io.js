@@ -106,7 +106,7 @@ const IO = (() => {
   function planXml(st, L) {
     if (L && L.entries.length) {
       const id = 'player_' + Math.floor(Date.now() / 1000);
-      return '<?xml version="1.0" encoding="UTF-8"?>\n<plans>\n' + `  <plan id="${id}" name="${esc(st.name || 'План')}" description="X4 Builder Web">\n`
+      return '<?xml version="1.0" encoding="UTF-8"?>\n<plans>\n' + `  <plan id="${id}" name="${esc(st.name || I18n.t('default.plan'))}" description="X4 Builder Web">\n`
         + Layout.planEntries(st, L, esc, '    ') + unplacedEntries(st, L, '    ') + '  </plan>\n</plans>\n';
     }
     const mods = [];
@@ -115,7 +115,7 @@ const IO = (() => {
     const step = 2500, half = (cols - 1) * step / 2;
     const id = 'player_' + Math.floor(Date.now() / 1000);
     let x = '<?xml version="1.0" encoding="UTF-8"?>\n<plans>\n';
-    x += `  <plan id="${id}" name="${esc(st.name || 'План')}" description="X4 Builder Web">\n`;
+    x += `  <plan id="${id}" name="${esc(st.name || I18n.t('default.plan'))}" description="X4 Builder Web">\n`;
     mods.forEach((macro, i) => {
       const px = (i % cols) * step - half, pz = Math.floor(i / cols) * step - half;
       // the turrets and shields of the module (StationLoadout), as the game's plan keeps them
@@ -124,7 +124,7 @@ const IO = (() => {
     });
     return x + '  </plan>\n</plans>\n';
   }
-  const planFileName = st => (String(st.name || 'План').replace(/[\\/:*?"<>|]+/g, '_').trim() || 'План') + '.xml';
+  const planFileName = st => (String(st.name || I18n.t('default.plan')).replace(/[\\/:*?"<>|]+/g, '_').trim() || I18n.t('default.plan')) + '.xml';
 
   // save straight into the game's constructionplan folder (Chromium: the folder is asked once and kept), else download
   const PLANDB = { name: 'x4builderweb-plans', store: 'h' };
@@ -194,12 +194,12 @@ const IO = (() => {
       }
     } catch (e) { /* not under the panel */ }
     try {
-      if (!window.showDirectoryPicker) return { error: 'браузер не даёт доступа к папкам', name };
+      if (!window.showDirectoryPicker) return { error: I18n.t('io.noFolderApi'), name };
       const dir = await planFolder(false);
-      if (!dir) return { error: 'папка планов не выбрана', name };
+      if (!dir) return { error: I18n.t('io.noPlansDir'), name };
       const f = await (await dir.getFileHandle(name)).getFile();
       return { name: f.name, text: await f.text() };
-    } catch (e) { return { error: e.name === 'NotFoundError' ? 'в папке планов нет такого файла' : e.name === 'NotAllowedError' ? 'нет разрешения на папку планов' : e.message, name }; }
+    } catch (e) { return { error: e.name === 'NotFoundError' ? I18n.t('io.planNotFound') : e.name === 'NotAllowedError' ? I18n.t('io.planNoPerm') : e.message, name }; }
   }
 
   // the access to the plans folder, asked from a click (the browser asks only on a user's action): the stored folder's

@@ -10,9 +10,11 @@
 'use strict';
 
 const ShipBuild = (() => {
-  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const fmt = (v, d = 0) => (v == null || isNaN(v) ? '' : Number(v).toLocaleString('ru-RU', { minimumFractionDigits: d, maximumFractionDigits: d }));
-  const LOADOUTS = { hull: 'только корпус', mk1: 'Mk1 расы', best: 'лучшее расы' };
+  const esc = I18n.esc;
+  const fmt = (v, d = 0) => I18n.fmt(v, d);
+  const T = (k, v) => I18n.t(k, v);
+  const loadoutKeys = ['hull', 'mk1', 'best'];
+  const loadoutName = k => T(k === 'hull' ? 'sb.hullOnly' : k === 'mk1' ? 'sb.mk1' : 'sb.best');
   const CLASS = { ship_s: 'S', ship_m: 'M', ship_l: 'L', ship_xl: 'XL' };
   let q = '';
   let loadingNote = '';
@@ -105,7 +107,7 @@ const ShipBuild = (() => {
   async function ensureData(rerender) {
     if (Ships.api.loaded && Military.api.items().length) return true;
     if (loadingNote) return false;
-    loadingNote = 'Загрузка кораблей и вооружения…';
+    loadingNote = T('sb.loading');
     try {
       await Ships.api.load(t => { loadingNote = t; });
       await Military.api.load(t => { loadingNote = t; });
@@ -117,12 +119,12 @@ const ShipBuild = (() => {
   function render(st, el, rerender) {
     // no shipyard modules and no orders: the block is folded to one line (and the ship data are not loaded)
     if (!st.shipOpen && !(st.shipOrders || []).length && !Object.keys(present(st)).length) {
-      el.innerHTML = `<h3>Постройка кораблей <button data-sbopen class="small">показать</button></h3>
-        <p class="hint">На станции нет модулей верфи. Откройте блок, чтобы выбрать корабли — модули верфи для них добавятся кнопкой.</p>`;
+      el.innerHTML = `<h3>${T('sb.title')} <button data-sbopen class="small">${T('common.show')}</button></h3>
+        <p class="hint">${T('sb.noYards')}</p>`;
       return;
     }
     if (!Ships.api.loaded || !Military.api.items().length) {
-      el.innerHTML = `<h3>Постройка кораблей</h3><p class="hint">${esc(loadingNote || 'Нужны данные кораблей…')}</p>`;
+      el.innerHTML = `<h3>${T('sb.title')}</h3><p class="hint">${esc(loadingNote || T('lg.needData'))}</p>`;
       ensureData(rerender);
       return;
     }
@@ -132,24 +134,24 @@ const ShipBuild = (() => {
       const ship = Ships.api.ship(o.macro);
       const det = d.detail.find(x => x.idx === i);
       return `<tr><td class="nm">${esc(ship ? Ships.api.shipName(ship) : o.macro)} <small>${esc(CLASS[ship && ship.class] || '')}</small></td>
-        <td><input type="number" min="0" step="1" value="${esc(o.perDay)}" data-sbday="${i}" title="Кораблей в сутки"></td>
-        <td><select data-sblo="${i}">${Object.entries(LOADOUTS).map(([k, v]) => `<option value="${k}" ${o.loadout === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
-        <td class="small">${det ? fmt(det.time / 60, 1) + ' мин' : ''}</td><td><button data-sbrm="${i}">×</button></td></tr>`;
+        <td><input type="number" min="0" step="1" value="${esc(o.perDay)}" data-sbday="${i}" title="${esc(T('sb.perDayTitle'))}"></td>
+        <td><select data-sblo="${i}">${loadoutKeys.map(k => `<option value="${k}" ${o.loadout === k ? 'selected' : ''}>${loadoutName(k)}</option>`).join('')}</select></td>
+        <td class="small">${det ? fmt(det.time / 60, 1) + ' ' + T('unit.min') : ''}</td><td><button data-sbrm="${i}">×</button></td></tr>`;
     }).join('');
     const classes = [...new Set([...Object.keys(d.need), ...Object.keys(have)])].sort((a, b) => ['ship_s', 'ship_m', 'ship_l', 'ship_xl'].indexOf(a) - ['ship_s', 'ship_m', 'ship_l', 'ship_xl'].indexOf(b));
     const lack = classes.filter(c => (d.need[c] || 0) > (have[c] || 0));
     const modRows = classes.map(c => `<tr><td>${CLASS[c] || c}</td><td>${fmt((d.busy[c] || 0) * 100)}%</td><td>${d.need[c] || 0}</td><td class="${(have[c] || 0) < (d.need[c] || 0) ? 'neg' : 'pos'}">${have[c] || 0}</td>
-      <td class="small">${esc(B[c] && B[c][0] ? Game.moduleName(B[c][0].macro) : 'нет модуля')}</td></tr>`).join('');
+      <td class="small">${esc(B[c] && B[c][0] ? Game.moduleName(B[c][0].macro) : T('sb.noMod'))}</td></tr>`).join('');
     const ql = q.toLowerCase();
     const pick = ql.length >= 2 ? Ships.api.ships().filter(s => s.ware && (Ships.api.shipName(s).toLowerCase().includes(ql) || s.macro.includes(ql))).slice(0, 30) : [];
-    const fold = !(st.shipOrders || []).length && !Object.keys(have).length ? ' <button data-sbclose class="small">скрыть</button>' : '';
-    el.innerHTML = `<h3>Постройка кораблей${fold}</h3>
-      ${orders ? `<table class="grid"><thead><tr><th>Корабль</th><th>В сутки</th><th>Оснащение</th><th title="Корпус + детали по данным игры; в игре зависит и от дронов верфи">Время ≈</th><th></th></tr></thead><tbody>${orders}</tbody></table>` : '<p class="hint">Добавьте корабли, которые станция будет строить.</p>'}
-      <div class="filters"><input id="sbq" placeholder="Добавить корабль: поиск" value="${esc(q)}"></div>
+    const fold = !(st.shipOrders || []).length && !Object.keys(have).length ? ` <button data-sbclose class="small">${T('common.hide')}</button>` : '';
+    el.innerHTML = `<h3>${T('sb.title')}${fold}</h3>
+      ${orders ? `<table class="grid"><thead><tr><th>${T('sb.colShip')}</th><th>${T('sb.colPerDay')}</th><th>${T('sb.colLoadout')}</th><th title="${esc(T('sb.colTimeTitle'))}">${T('sb.colTime')}</th><th></th></tr></thead><tbody>${orders}</tbody></table>` : `<p class="hint">${T('sb.emptyOrders')}</p>`}
+      <div class="filters"><input id="sbq" placeholder="${esc(T('sb.search'))}" value="${esc(q)}"></div>
       ${pick.length ? `<ul class="pick sbpick">${pick.map(s => `<li data-sbadd="${esc(s.macro)}"><span>${esc(Ships.api.shipName(s))}</span><small>${esc(CLASS[s.class])} · ${esc(Game.raceName(s.race))}</small></li>`).join('')}</ul>` : ''}
-      ${modRows ? `<table class="grid"><thead><tr><th>Класс</th><th>Загрузка</th><th>Нужно модулей</th><th>Есть</th><th>Модуль верфи</th></tr></thead><tbody>${modRows}</tbody></table>
-        <p>${lack.length ? `<button data-sbmods>Добавить недостающие модули верфи</button> ` : ''}<button data-sball title="Модули верфи по заказам и автодостройка: производство всей цепочки, жильё, склады">Всё для постройки</button></p>
-        <p class="small">Ресурсы на постройку входят в баланс станции как потребление; «Автодостройка» добавит их производство.</p>` : ''}`;
+      ${modRows ? `<table class="grid"><thead><tr><th>${T('sb.colClass')}</th><th>${T('sb.colUtil')}</th><th>${T('sb.colNeedMod')}</th><th>${T('sb.colHaveMod')}</th><th>${T('sb.colBuildMod')}</th></tr></thead><tbody>${modRows}</tbody></table>
+        <p>${lack.length ? `<button data-sbmods>${T('sb.addMissing')}</button> ` : ''}<button data-sball title="${esc(T('sb.buildAllTitle'))}">${T('sb.buildAll')}</button></p>
+        <p class="small">${T('sb.note')}</p>` : ''}`;
   }
 
   // shared computation for missing build modules (e.g. a wharf builds both S and M ships)

@@ -14,8 +14,9 @@
 'use strict';
 
 const Military = (() => {
-  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const fmt = (v, d = 0) => (v == null || isNaN(v) ? '' : Number(v).toLocaleString('ru-RU', { minimumFractionDigits: d, maximumFractionDigits: d }));
+  const esc = I18n.esc;
+  const fmt = (v, d = 0) => I18n.fmt(v, d);
+  const L = (k, v) => I18n.t(k, v);
   const F = { q: '', kind: '', size: '', race: '', sel: null, sort: 'peak', desc: true };
   let M = null; let loading = null;
   const kids = (el, tag) => (el ? [...el.children].filter(c => !tag || c.tagName === tag) : []);
@@ -24,7 +25,8 @@ const Military = (() => {
   const V = v => (v == null || v === '' || isNaN(Number(v)) ? 0 : Number(v));
   const SIZES = ['extralarge', 'large', 'medium', 'small'];
   const SZ = { extralarge: 'XL', large: 'L', medium: 'M', small: 'S' };
-  const KINDS = { weapon: 'Орудие', turret: 'Турель', missilelauncher: 'Ракетная установка', missileturret: 'Ракетная турель', missile: 'Ракета' };
+  const KIND_IDS = ['weapon', 'turret', 'missilelauncher', 'missileturret', 'missile'];
+  const kindName = k => (I18n.STR['mil.kind.' + k] ? L('mil.kind.' + k) : k);
   // the original's fixed multipliers of sustained DPS for four weapons
   const SPECIAL = { weapon_gen_m_shieldpierce_01_mk1_macro: 0.3788319, weapon_xen_m_beam_01_mk1_macro: 0.28065, weapon_atf_xl_battleship_01_mk1_macro: 0.175996, weapon_kha_l_beam_01_mk1_macro: 0.528125 };
 
@@ -106,7 +108,7 @@ const Military = (() => {
       await Promise.all(Array.from({ length: 8 }, async () => {
         while (queue.length) {
           const n = queue.shift();
-          if (++done % 40 === 0) progress(`Вооружение: ${done} из ${names.length}`);
+          if (++done % 40 === 0) progress(L('mil.progress', { done, total: names.length }));
           const mac = await macroEl(n);
           if (!mac) continue;
           const cls = A(mac, 'class');
@@ -152,62 +154,63 @@ const Military = (() => {
   }
 
   const COLS = [
-    ['name', 'Название', x => Game.text(x.name) || x.macro],
-    ['kind', 'Вид', x => KINDS[x.kind]],
-    ['size', 'Р.', x => SZ[x.size] || ''],
-    ['peak', 'Урон/с пик', x => x.peak, 1],
-    ['sustained', 'Урон/с длит.', x => x.sustained, 1],
-    ['range', 'Дальность, км', x => x.range, 2],
-    ['price', 'Цена', x => (x.ware ? x.ware.price.avg : 0), 1],
+    ['name', 'mil.colName', x => Game.text(x.name) || x.macro],
+    ['kind', 'mil.colKind', x => kindName(x.kind)],
+    ['size', 'mil.colSize', x => SZ[x.size] || ''],
+    ['peak', 'mil.colPeak', x => x.peak, 1],
+    ['sustained', 'mil.colSust', x => x.sustained, 1],
+    ['range', 'mil.colRange', x => x.range, 2],
+    ['price', 'common.price', x => (x.ware ? x.ware.price.avg : 0), 1],
   ];
 
   function card(x) {
     const rows = [];
     const add = (k, v) => { if (v != null && v !== '' && !(typeof v === 'number' && isNaN(v))) rows.push(`<tr><td>${k}</td><td>${v}</td></tr>`); };
-    add('Вид', esc(KINDS[x.kind]) + (x.size ? ' · ' + SZ[x.size] : '') + (x.beam ? ' · луч' : ''));
-    add('Раса', esc(Game.raceName(x.race)));
-    if (x.peak != null) add('Урон в секунду', `пик <b>${fmt(x.peak, 1)}</b> · длительно <b>${fmt(x.sustained, 1)}</b>`);
-    if (x.shield != null) add('Урон за выстрел', `по щитам ${fmt(x.shield, 1)} · по корпусу ${fmt(x.hull, 1)}`);
-    if (x.damage != null) add('Урон ракеты', fmt(x.damage));
-    if (x.rate != null) add('Выстрелов в секунду', fmt(x.rate, 2));
-    if (x.uptime != null && x.uptime < 1) add('Доля стрельбы без перегрева', fmt(x.uptime * 100, 1) + '%');
-    if (x.heatRate != null) add('Нагрев', `${fmt(x.heatRate, 1)}/с до ${fmt(x.overheat)}`);
-    if (x.range != null) add('Дальность', fmt(x.range, 2) + ' км');
-    if (x.speed != null) add('Скорость снаряда', fmt(x.speed) + ' м/с');
-    if (x.mining != null) add('Добыча', fmt(x.mining, 1) + '/с');
-    if (x.guided != null) add('Наведение', x.guided ? `да${x.lock ? `, захват ${fmt(x.lock, 1)} с` : ''}` : 'нет');
-    if (x.capacity) add('Ракет в установке', fmt(x.capacity));
-    if (x.rotation) add('Поворот', fmt(x.rotation, 1) + '°/с');
-    if (x.hullMax) add('Прочность', fmt(x.hullMax));
-    if (x.ware) add('Цена', `${fmt(x.ware.price.min)} / <b>${fmt(x.ware.price.avg)}</b> / ${fmt(x.ware.price.max)} Кр`);
+    add(L('mil.colKind'), esc(kindName(x.kind)) + (x.size ? ' · ' + SZ[x.size] : '') + (x.beam ? L('mil.beam') : ''));
+    add(L('common.race'), esc(Game.raceName(x.race)));
+    if (x.peak != null) add(L('mil.dps'), L('mil.dpsVal', { peak: fmt(x.peak, 1), sust: fmt(x.sustained, 1) }));
+    if (x.shield != null) add(L('mil.perShot'), L('mil.perShotVal', { sh: fmt(x.shield, 1), hu: fmt(x.hull, 1) }));
+    if (x.damage != null) add(L('mil.misDmg'), fmt(x.damage));
+    if (x.rate != null) add(L('mil.rof'), fmt(x.rate, 2));
+    if (x.uptime != null && x.uptime < 1) add(L('mil.uptime'), fmt(x.uptime * 100, 1) + '%');
+    if (x.heatRate != null) add(L('mil.heat'), L('mil.heatVal', { rate: fmt(x.heatRate, 1), max: fmt(x.overheat) }));
+    if (x.range != null) add(L('mil.range'), fmt(x.range, 2) + ' ' + L('unit.km'));
+    if (x.speed != null) add(L('mil.projSpeed'), fmt(x.speed) + ' ' + L('unit.ms'));
+    if (x.mining != null) add(L('mil.mining'), fmt(x.mining, 1) + '/' + L('unit.s'));
+    if (x.guided != null) add(L('mil.guided'), x.guided ? L('common.yes') + (x.lock ? L('mil.lockSec', { s: fmt(x.lock, 1) }) : '') : L('common.no'));
+    if (x.capacity) add(L('mil.misCap'), fmt(x.capacity));
+    if (x.rotation) add(L('mil.rot'), fmt(x.rotation, 1) + '°/' + L('unit.s'));
+    if (x.hullMax) add(L('mil.hull'), fmt(x.hullMax));
+    if (x.ware) add(L('common.price'), `${fmt(x.ware.price.min)} / <b>${fmt(x.ware.price.avg)}</b> / ${fmt(x.ware.price.max)} ${L('unit.cr')}`);
     const p = x.ware && x.ware.productions[0];
-    if (p) add('Изготовление', `<span class="small">${p.primary.map(r => `<a href="#" data-goware="${esc(r.ware)}">${esc(Game.wareName(r.ware))}</a> ×${fmt(r.amount)}`).join(', ')}</span>`);
-    if (x.ware && x.ware.owners.length) add('Продают', `<span class="small">${x.ware.owners.map(o => esc(Game.factionName(o))).join(', ')}</span>`);
+    if (p) add(L('m.craft'), `<span class="small">${p.primary.map(r => `<a href="#" data-goware="${esc(r.ware)}">${esc(Game.wareName(r.ware))}</a> ×${fmt(r.amount)}`).join(', ')}</span>`);
+    if (x.ware && x.ware.owners.length) add(L('common.soldBy'), `<span class="small">${x.ware.owners.map(o => esc(Game.factionName(o))).join(', ')}</span>`);
     return `<h2>${esc(Game.text(x.name) || x.macro)}</h2>
-      <table class="grid facts"><tbody><tr><td>Идентификатор</td><td><code>${esc(x.macro)}</code></td></tr>${rows.join('')}</tbody></table>
+      <table class="grid facts"><tbody><tr><td>${L('common.id')}</td><td><code>${esc(x.macro)}</code></td></tr>${rows.join('')}</tbody></table>
       ${Game.text(x.description) ? `<p class="small desc">${esc(Game.text(x.description))}</p>` : ''}`;
   }
 
   async function render(root) {
-    if (!M) { root.innerHTML = '<p class="hint" id="milLoad">Загрузка вооружения…</p>'; await load(t => { const e = root.querySelector('#milLoad'); if (e) e.textContent = t; }); if (!UI.active('military')) return; }
+    if (!M) { root.innerHTML = `<p class="hint" id="milLoad">${L('mil.loading')}</p>`; await load(t => { const e = root.querySelector('#milLoad'); if (e) e.textContent = t; }); if (!UI.active('military')) return; }
     const q = F.q.toLowerCase();
-    const races = [...new Set(M.map(x => x.race).filter(Boolean))].sort((a, b) => Game.raceName(a).localeCompare(Game.raceName(b)));
+    const loc = I18n.locale();
+    const races = [...new Set(M.map(x => x.race).filter(Boolean))].sort((a, b) => Game.raceName(a).localeCompare(Game.raceName(b), loc));
     const list = M.filter(x => (!F.kind || x.kind === F.kind) && (!F.size || x.size === F.size) && (!F.race || x.race === F.race) && (!q || (Game.text(x.name) || '').toLowerCase().includes(q) || x.macro.toLowerCase().includes(q)));
     const col = COLS.find(c => c[0] === F.sort) || COLS[0];
-    list.sort((a, b) => { const p = col[2](a), r = col[2](b); const d = col[3] ? (p || 0) - (r || 0) : String(p).localeCompare(String(r)); return F.desc ? -d : d; });
+    list.sort((a, b) => { const p = col[2](a), r = col[2](b); const d = col[3] ? (p || 0) - (r || 0) : String(p).localeCompare(String(r), loc); return F.desc ? -d : d; });
     if (!F.sel || !M.some(x => x.macro === F.sel)) F.sel = list[0] ? list[0].macro : null;
-    const head = COLS.map(c => `<th data-msort="${c[0]}">${c[1]}${F.sort === c[0] ? (F.desc ? ' ▼' : ' ▲') : ''}</th>`).join('');
+    const head = COLS.map(c => `<th data-msort="${c[0]}">${L(c[1])}${F.sort === c[0] ? (F.desc ? ' ▼' : ' ▲') : ''}</th>`).join('');
     const body = list.slice(0, 600).map(x => `<tr data-mil="${esc(x.macro)}" class="${x.macro === F.sel ? 'on' : ''}">${COLS.map((c, i) => `<td class="${i ? '' : 'nm'}">${c[3] ? fmt(c[2](x), c[0] === 'range' ? 2 : 0) : esc(c[2](x))}</td>`).join('')}</tr>`).join('');
     root.innerHTML = `<div class="wares wide">
       <section class="wlist">
         <div class="filters">
-          <input id="mlq" placeholder="Поиск" value="${esc(F.q)}">
-          <select id="mlkind"><option value="">Всё вооружение</option>${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${F.kind === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
-          <select id="mlsize"><option value="">Все размеры</option>${SIZES.map(z => `<option value="${z}" ${F.size === z ? 'selected' : ''}>${SZ[z]}</option>`).join('')}</select>
-          <select id="mlrace"><option value="">Все расы</option>${races.map(r => `<option value="${esc(r)}" ${F.race === r ? 'selected' : ''}>${esc(Game.raceName(r))}</option>`).join('')}</select>
+          <input id="mlq" placeholder="${esc(L('common.search'))}" value="${esc(F.q)}">
+          <select id="mlkind"><option value="">${L('mil.allKinds')}</option>${KIND_IDS.map(k => `<option value="${k}" ${F.kind === k ? 'selected' : ''}>${kindName(k)}</option>`).join('')}</select>
+          <select id="mlsize"><option value="">${L('mil.allSizes')}</option>${SIZES.map(z => `<option value="${z}" ${F.size === z ? 'selected' : ''}>${SZ[z]}</option>`).join('')}</select>
+          <select id="mlrace"><option value="">${L('common.allRaces')}</option>${races.map(r => `<option value="${esc(r)}" ${F.race === r ? 'selected' : ''}>${esc(Game.raceName(r))}</option>`).join('')}</select>
         </div>
         <table class="grid wtab stab"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>
-        <p class="small">${list.length} из ${M.length}</p>
+        <p class="small">${L('common.of', { shown: list.length, total: M.length })}</p>
       </section>
       <section class="wcard">${F.sel ? card(M.find(x => x.macro === F.sel)) : ''}</section></div>`;
   }

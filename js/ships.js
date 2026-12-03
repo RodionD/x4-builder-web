@@ -11,8 +11,9 @@
 'use strict';
 
 const Ships = (() => {
-  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const fmt = (v, d = 0) => (v == null || isNaN(v) ? '' : Number(v).toLocaleString('ru-RU', { minimumFractionDigits: d, maximumFractionDigits: d }));
+  const esc = I18n.esc;
+  const fmt = (v, d = 0) => I18n.fmt(v, d);
+  const L = (k, v) => I18n.t(k, v);
   const F = { q: '', cls: '', type: '', race: '', sel: null, sort: 'name', desc: false, compare: [], view: 'list', engine: {}, shield: {} };
   let S = null; // {ships: Map, engines: [], shields: []}
   let loading = null;
@@ -27,12 +28,9 @@ const Ships = (() => {
   // "advanced" is not skipped: a part tagged advanced (ship turrets / shields for advanced slots) only fits an advanced
   // slot - the game refused teladi ship turrets on the standard slots of station modules ("incompatible equipment")
   const SKIP = new Set(['platformcollision', 'component', 'hittable', 'unhittable', 'venture', 'symmetry', 'symmetry_left', 'symmetry_right', 'symmetry_1', 'symmetry_2']);
-  const TRANSPORT = { container: 'Контейнеры', solid: 'Твёрдые', liquid: 'Жидкие', condensate: 'Конденсат' };
-  const TYPES = { fighter: 'Истребитель', heavyfighter: 'Тяжёлый истребитель', interceptor: 'Перехватчик', bomber: 'Бомбардировщик', scout: 'Разведчик',
-    corvette: 'Корвет', frigate: 'Фрегат', gunboat: 'Канонерка', destroyer: 'Эсминец', battleship: 'Линкор', carrier: 'Авианосец', resupplier: 'Снабженец',
-    courier: 'Курьер', transporter: 'Транспорт', freighter: 'Грузовик', miner: 'Шахтёр', largeminer: 'Большой шахтёр', builder: 'Строитель',
-    scavenger: 'Сборщик металлолома', tug: 'Буксир', police: 'Полиция', personalvehicle: 'Личный транспорт', compactor: 'Компактор', expeditionary: 'Экспедиционный' };
-  const PURPOSE = { fight: 'бой', trade: 'торговля', mine: 'добыча', build: 'строительство', auxiliary: 'снабжение', salvage: 'утилизация', dismantling: 'разборка' };
+  const trName = t => (I18n.STR['tr.' + t] ? L('tr.' + t) : t);
+  const typeName = t => (t ? (I18n.STR['sh.type.' + t] ? L('sh.type.' + t) : t) : '');
+  const purposeName = p => (p ? (I18n.STR['sh.purp.' + p] ? L('sh.purp.' + p) : p) : '');
 
   async function readXml(path) {
     if (!path) return null;
@@ -164,7 +162,7 @@ const Ships = (() => {
     if (loading) return loading;
     loading = (async () => {
       const s = { ships: new Map(), engines: [], shields: [] };
-      progress('Двигатели и щиты…');
+      progress(L('sh.loadEquip'));
       s.engines = await loadEquipment('engine', /^engine_.*_macro$/, p => {
         const th = childEl(p, 'thrust'), b = childEl(p, 'boost'), t = childEl(p, 'travel');
         return { forward: N(A(th, 'forward')), reverse: N(A(th, 'reverse')), boost: N(A(b, 'thrust')), boostTime: N(A(b, 'duration')), travel: N(A(t, 'thrust')), travelCharge: N(A(t, 'charge')) };
@@ -180,7 +178,7 @@ const Ships = (() => {
         while (queue.length) {
           const [n, v] = queue.shift();
           try { const sh = await loadShip(n, v); if (sh) s.ships.set(sh.macro, sh); } catch (e) { /* a broken macro */ }
-          if (++done % 25 === 0) progress(`Корабли: ${done} из ${list.length}`);
+          if (++done % 25 === 0) progress(L('sh.loadProgress', { done, total: list.length }));
         }
       }));
       S = s;
@@ -220,15 +218,15 @@ const Ships = (() => {
   const shipName = s => Game.text(s.name) || s.macro;
 
   const COLS = [
-    ['name', 'Корабль', s => shipName(s)],
-    ['class', 'Кл.', s => CLASSES[s.class]],
-    ['type', 'Тип', s => TYPES[s.type] || s.type || ''],
-    ['hull', 'Корпус', s => s.hull, true],
-    ['shield', 'Щиты', s => stats(s).shield, true],
-    ['speed', 'Скорость', s => stats(s).speed, true],
-    ['cargo', 'Трюм', s => cargoTotal(s), true],
-    ['crew', 'Экипаж', s => s.crew, true],
-    ['price', 'Цена', s => (s.ware ? s.ware.price.avg : 0), true],
+    ['name', 'sb.colShip', s => shipName(s)],
+    ['class', 'sh.colCls', s => CLASSES[s.class]],
+    ['type', 'st.thType', s => typeName(s.type)],
+    ['hull', 'sh.colHull', s => s.hull, true],
+    ['shield', 'sh.colShield', s => stats(s).shield, true],
+    ['speed', 'sh.colSpeed', s => stats(s).speed, true],
+    ['cargo', 'sh.colCargo', s => cargoTotal(s), true],
+    ['crew', 'sh.colCrew', s => s.crew, true],
+    ['price', 'common.price', s => (s.ware ? s.ware.price.avg : 0), true],
   ];
 
   function filtered() {
@@ -242,7 +240,8 @@ const Ships = (() => {
       out.push(s);
     }
     const col = COLS.find(c => c[0] === F.sort) || COLS[0];
-    out.sort((a, b) => { const x = col[2](a), y = col[2](b); const r = col[3] ? (x || 0) - (y || 0) : String(x).localeCompare(String(y)); return F.desc ? -r : r; });
+    const loc = I18n.locale();
+    out.sort((a, b) => { const x = col[2](a), y = col[2](b); const r = col[3] ? (x || 0) - (y || 0) : String(x).localeCompare(String(y), loc); return F.desc ? -r : r; });
     return out;
   }
 
@@ -250,46 +249,47 @@ const Ships = (() => {
     const st = stats(s);
     const w = s.ware;
     const opt = (list, cur, kind) => `<select data-part="${kind}" data-ship="${esc(s.macro)}">${list.map(p => `<option value="${esc(p.macro)}" ${cur && p.macro === cur.macro ? 'selected' : ''}>${esc(Game.text(p.name) || p.macro)}</option>`).join('')}</select>`;
-    const slots = ['engine', 'shield', 'weapon', 'turret', 'missile'].filter(k => s.slots[k]).map(k => `<tr><td>${{ engine: 'Двигатели', shield: 'Щиты', weapon: 'Орудия', turret: 'Турели', missile: 'Ракетные установки' }[k]}</td><td>${sizesText(s.slots[k])}</td></tr>`).join('');
-    const cargo = Object.entries(s.cargo).map(([t, v]) => `${TRANSPORT[t] || t} ${fmt(v)} м³`).join(', ');
+    const slotLabel = { engine: 'sh.engines', shield: 'st.rowShields', weapon: 'sh.weapons', turret: 'st.rowTurrets', missile: 'sh.missiles' };
+    const slots = ['engine', 'shield', 'weapon', 'turret', 'missile'].filter(k => s.slots[k]).map(k => `<tr><td>${L(slotLabel[k])}</td><td>${sizesText(s.slots[k])}</td></tr>`).join('');
+    const cargo = Object.entries(s.cargo).map(([t, v]) => `${trName(t)} ${fmt(v)} ${L('unit.m3')}`).join(', ');
     const p = w && w.productions[0];
     const build = p ? p.primary.map(r => `<a href="#" data-goware="${esc(r.ware)}">${esc(Game.wareName(r.ware))}</a> ×${fmt(r.amount)}`).join(', ') : '';
     return `<h2>${esc(shipName(s))}</h2>
-      <p class="small">${esc(CLASSES[s.class])} · ${esc(TYPES[s.type] || s.type || '')} · ${esc(PURPOSE[s.purpose] || s.purpose || '')} · ${esc(Game.raceName(s.race))}
-        <button data-cmp="${esc(s.macro)}">${F.compare.includes(s.macro) ? '− из сравнения' : '+ к сравнению'}</button></p>
+      <p class="small">${esc(CLASSES[s.class])} · ${esc(typeName(s.type))} · ${esc(purposeName(s.purpose))} · ${esc(Game.raceName(s.race))}
+        <button data-cmp="${esc(s.macro)}">${F.compare.includes(s.macro) ? L('sh.cmpRm') : L('sh.cmpAdd')}</button></p>
       <table class="grid facts"><tbody>
-        <tr><td>Идентификатор</td><td><code>${esc(s.macro)}</code>${s.ext ? ` <span class="tag">${esc(s.ext)}</span>` : ''}</td></tr>
-        <tr><td>Корпус</td><td>${fmt(s.hull)}</td></tr>
-        <tr><td>Двигатель</td><td>${st.engines.length ? opt(st.engines, st.e, 'engine') : '—'}</td></tr>
-        <tr><td>Скорость</td><td>${fmt(st.speed)} м/с · форсаж ${fmt(st.boost)} · маршевый ${fmt(st.travel)}${st.e && st.e.boostTime ? ` <small>(форсаж ${fmt(st.e.boostTime, 1)} с)</small>` : ''}</td></tr>
-        <tr><td>Щит</td><td>${st.shields.length ? opt(st.shields, st.sh, 'shield') : '—'}</td></tr>
-        <tr><td>Щиты</td><td>${fmt(st.shield)} · восстановление ${fmt(st.recharge)}/с${st.sh ? `, задержка ${fmt(st.sh.delay, 1)} с` : ''}</td></tr>
+        <tr><td>${L('common.id')}</td><td><code>${esc(s.macro)}</code>${s.ext ? ` <span class="tag">${esc(s.ext)}</span>` : ''}</td></tr>
+        <tr><td>${L('sh.colHull')}</td><td>${fmt(s.hull)}</td></tr>
+        <tr><td>${L('sh.engine')}</td><td>${st.engines.length ? opt(st.engines, st.e, 'engine') : '—'}</td></tr>
+        <tr><td>${L('sh.colSpeed')}</td><td>${L('sh.speedLine', { spd: fmt(st.speed), boost: fmt(st.boost), travel: fmt(st.travel) })}${st.e && st.e.boostTime ? `<small>${L('sh.boostSec', { s: fmt(st.e.boostTime, 1) })}</small>` : ''}</td></tr>
+        <tr><td>${L('sh.shield')}</td><td>${st.shields.length ? opt(st.shields, st.sh, 'shield') : '—'}</td></tr>
+        <tr><td>${L('sh.colShield')}</td><td>${L('sh.shieldLine', { cap: fmt(st.shield), rate: fmt(st.recharge) })}${st.sh ? L('sh.shieldDelay', { s: fmt(st.sh.delay, 1) }) : ''}</td></tr>
         ${slots}
-        ${cargo ? `<tr><td>Трюм</td><td>${cargo}</td></tr>` : ''}
-        ${sizesText(s.pads) ? `<tr><td>Посадка</td><td>${sizesText(s.pads)}</td></tr>` : ''}
-        ${sizesText(s.hangar) ? `<tr><td>Ангар</td><td>${sizesText(s.hangar)}</td></tr>` : ''}
-        <tr><td>Экипаж</td><td>${fmt(s.crew)}</td></tr>
-        <tr><td>Ракеты / дроны</td><td>${fmt(s.missiles)} / ${fmt(s.units)}${s.deployables ? ` · развёртываемые ${fmt(s.deployables)}` : ''}${s.countermeasures ? ` · ловушки ${fmt(s.countermeasures)}` : ''}</td></tr>
-        <tr><td>Масса</td><td>${fmt(s.mass, 1)} т · сопротивление ${fmt(s.drag.forward, 1)}</td></tr>
-        ${w ? `<tr><td>Цена</td><td>${fmt(w.price.min)} / <b>${fmt(w.price.avg)}</b> / ${fmt(w.price.max)} Кр</td></tr>` : ''}
-        ${build ? `<tr><td>Постройка</td><td class="small">${build}${p.time ? ` · ${fmt(p.time)} с` : ''}</td></tr>` : ''}
-        ${w && w.owners.length ? `<tr><td>Продают</td><td class="small">${w.owners.map(o => esc(Game.factionName(o))).join(', ')}</td></tr>` : ''}
+        ${cargo ? `<tr><td>${L('sh.colCargo')}</td><td>${cargo}</td></tr>` : ''}
+        ${sizesText(s.pads) ? `<tr><td>${L('sh.pads')}</td><td>${sizesText(s.pads)}</td></tr>` : ''}
+        ${sizesText(s.hangar) ? `<tr><td>${L('sh.hangar')}</td><td>${sizesText(s.hangar)}</td></tr>` : ''}
+        <tr><td>${L('sh.colCrew')}</td><td>${fmt(s.crew)}</td></tr>
+        <tr><td>${L('sh.misDrones')}</td><td>${fmt(s.missiles)} / ${fmt(s.units)}${s.deployables ? L('sh.deployables', { n: fmt(s.deployables) }) : ''}${s.countermeasures ? L('sh.flares', { n: fmt(s.countermeasures) }) : ''}</td></tr>
+        <tr><td>${L('sh.mass')}</td><td>${L('sh.massLine', { mass: fmt(s.mass, 1), drag: fmt(s.drag.forward, 1) })}</td></tr>
+        ${w ? `<tr><td>${L('common.price')}</td><td>${fmt(w.price.min)} / <b>${fmt(w.price.avg)}</b> / ${fmt(w.price.max)} ${L('unit.cr')}</td></tr>` : ''}
+        ${build ? `<tr><td>${L('sh.build')}</td><td class="small">${build}${p.time ? ` · ${fmt(p.time)} ${L('unit.s')}` : ''}</td></tr>` : ''}
+        ${w && w.owners.length ? `<tr><td>${L('common.soldBy')}</td><td class="small">${w.owners.map(o => esc(Game.factionName(o))).join(', ')}</td></tr>` : ''}
       </tbody></table>
       ${Game.text(s.description) ? `<p class="small desc">${esc(Game.text(s.description))}</p>` : ''}`;
   }
 
   function compareView() {
     const list = F.compare.map(m => S.ships.get(m)).filter(Boolean);
-    if (!list.length) return '<p class="hint">Добавьте корабли кнопкой «+ к сравнению».</p>';
+    if (!list.length) return `<p class="hint">${L('sh.cmpEmpty')}</p>`;
     const rows = [
-      ['Класс', s => CLASSES[s.class]], ['Тип', s => TYPES[s.type] || s.type], ['Раса', s => Game.raceName(s.race)],
-      ['Корпус', s => s.hull, 1], ['Щиты', s => stats(s).shield, 1], ['Восстановление щитов', s => stats(s).recharge, 1],
-      ['Скорость', s => stats(s).speed, 1], ['Форсаж', s => stats(s).boost, 1], ['Маршевый', s => stats(s).travel, 1],
-      ['Двигатели', s => sizesText(s.slots.engine)], ['Орудия', s => sizesText(s.slots.weapon)], ['Турели', s => sizesText(s.slots.turret)],
-      ['Ракетные установки', s => sizesText(s.slots.missile)], ['Трюм', s => cargoTotal(s), 1], ['Посадка', s => sizesText(s.pads)], ['Ангар', s => sizesText(s.hangar)],
-      ['Экипаж', s => s.crew, 1], ['Ракеты', s => s.missiles, 1], ['Дроны', s => s.units, 1], ['Цена', s => (s.ware ? s.ware.price.avg : 0), -1],
+      [L('sb.colClass'), s => CLASSES[s.class]], [L('st.thType'), s => typeName(s.type)], [L('st.thRace'), s => Game.raceName(s.race)],
+      [L('sh.colHull'), s => s.hull, 1], [L('sh.colShield'), s => stats(s).shield, 1], [L('sh.shieldRec'), s => stats(s).recharge, 1],
+      [L('sh.colSpeed'), s => stats(s).speed, 1], [L('sh.boost'), s => stats(s).boost, 1], [L('sh.travel'), s => stats(s).travel, 1],
+      [L('sh.engines'), s => sizesText(s.slots.engine)], [L('sh.weapons'), s => sizesText(s.slots.weapon)], [L('st.rowTurrets'), s => sizesText(s.slots.turret)],
+      [L('sh.missiles'), s => sizesText(s.slots.missile)], [L('sh.colCargo'), s => cargoTotal(s), 1], [L('sh.pads'), s => sizesText(s.pads)], [L('sh.hangar'), s => sizesText(s.hangar)],
+      [L('sh.colCrew'), s => s.crew, 1], [L('sh.misCap'), s => s.missiles, 1], [L('sh.droneCap'), s => s.units, 1], [L('common.price'), s => (s.ware ? s.ware.price.avg : 0), -1],
     ];
-    return `<table class="grid cmp"><thead><tr><th></th>${list.map(s => `<th>${esc(shipName(s))}<br><button data-cmp="${esc(s.macro)}">убрать</button></th>`).join('')}</tr></thead><tbody>${
+    return `<table class="grid cmp"><thead><tr><th></th>${list.map(s => `<th>${esc(shipName(s))}<br><button data-cmp="${esc(s.macro)}">${L('sh.btnRemove')}</button></th>`).join('')}</tr></thead><tbody>${
       rows.map(([n, f, numeric]) => {
         const vals = list.map(f);
         // the best value: the largest, or the smallest for a price (numeric = -1)
@@ -301,30 +301,31 @@ const Ships = (() => {
 
   async function render(root) {
     if (!S) {
-      root.innerHTML = '<p class="hint" id="shipLoad">Загрузка кораблей…</p>';
+      root.innerHTML = `<p class="hint" id="shipLoad">${L('sh.loading')}</p>`;
       await load(t => { const e = root.querySelector('#shipLoad'); if (e) e.textContent = t; });
       if (!UI.active('ships')) return; // the player went to another page meanwhile
     }
-    const types = [...new Set([...S.ships.values()].map(s => s.type).filter(Boolean))].sort((a, b) => (TYPES[a] || a).localeCompare(TYPES[b] || b));
-    const races = [...new Set([...S.ships.values()].map(s => s.race).filter(Boolean))].sort((a, b) => Game.raceName(a).localeCompare(Game.raceName(b)));
+    const loc = I18n.locale();
+    const types = [...new Set([...S.ships.values()].map(s => s.type).filter(Boolean))].sort((a, b) => typeName(a).localeCompare(typeName(b), loc));
+    const races = [...new Set([...S.ships.values()].map(s => s.race).filter(Boolean))].sort((a, b) => Game.raceName(a).localeCompare(Game.raceName(b), loc));
     const list = filtered();
     if (!F.sel || !S.ships.has(F.sel)) F.sel = list[0] ? list[0].macro : null;
-    const head = COLS.map(c => `<th data-ssort="${c[0]}">${c[1]}${F.sort === c[0] ? (F.desc ? ' ▼' : ' ▲') : ''}</th>`).join('');
+    const head = COLS.map(c => `<th data-ssort="${c[0]}">${L(c[1])}${F.sort === c[0] ? (F.desc ? ' ▼' : ' ▲') : ''}</th>`).join('');
     const body = list.slice(0, 500).map(s => `<tr data-ship="${esc(s.macro)}" class="${s.macro === F.sel ? 'on' : ''}">${COLS.map((c, i) => `<td class="${i ? '' : 'nm'}">${c[3] ? fmt(c[2](s)) : esc(c[2](s))}</td>`).join('')}</tr>`).join('');
     root.innerHTML = `<div class="filters ships-top">
-        <button data-sview="list" class="${F.view === 'list' ? 'on' : ''}">Список</button>
-        <button data-sview="compare" class="${F.view === 'compare' ? 'on' : ''}">Сравнение (${F.compare.length})</button>
+        <button data-sview="list" class="${F.view === 'list' ? 'on' : ''}">${L('sh.viewList')}</button>
+        <button data-sview="compare" class="${F.view === 'compare' ? 'on' : ''}">${L('sh.viewCompare', { n: F.compare.length })}</button>
       </div>
       ${F.view === 'compare' ? compareView() : `<div class="wares wide">
       <section class="wlist">
         <div class="filters">
-          <input id="sq" placeholder="Поиск корабля" value="${esc(F.q)}">
-          <select id="scls"><option value="">Все классы</option>${Object.entries(CLASSES).map(([k, v]) => `<option value="${k}" ${F.cls === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
-          <select id="stype"><option value="">Все типы</option>${types.map(t => `<option value="${esc(t)}" ${F.type === t ? 'selected' : ''}>${esc(TYPES[t] || t)}</option>`).join('')}</select>
-          <select id="srace"><option value="">Все расы</option>${races.map(r => `<option value="${esc(r)}" ${F.race === r ? 'selected' : ''}>${esc(Game.raceName(r))}</option>`).join('')}</select>
+          <input id="sq" placeholder="${esc(L('sh.search'))}" value="${esc(F.q)}">
+          <select id="scls"><option value="">${L('sh.allClasses')}</option>${Object.entries(CLASSES).map(([k, v]) => `<option value="${k}" ${F.cls === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+          <select id="stype"><option value="">${L('common.allTypes')}</option>${types.map(t => `<option value="${esc(t)}" ${F.type === t ? 'selected' : ''}>${esc(typeName(t))}</option>`).join('')}</select>
+          <select id="srace"><option value="">${L('common.allRaces')}</option>${races.map(r => `<option value="${esc(r)}" ${F.race === r ? 'selected' : ''}>${esc(Game.raceName(r))}</option>`).join('')}</select>
         </div>
         <table class="grid wtab stab"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>
-        <p class="small">${list.length} из ${S.ships.size}${list.length > 500 ? ', показаны первые 500' : ''}. Скорость и щиты — с лучшими деталями расы корабля.</p>
+        <p class="small">${L('sh.note', { count: L('common.of', { shown: list.length, total: S.ships.size }) + (list.length > 500 ? L('sh.shown500') : '') })}</p>
       </section>
       <section class="wcard">${F.sel ? card(S.ships.get(F.sel)) : ''}</section></div>`}`;
   }

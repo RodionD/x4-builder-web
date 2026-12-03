@@ -110,7 +110,7 @@ const CatFS = (() => {
     byBase = null;
     const cats = [...files.keys()].filter(r => /^\d\d\.cat$/.test(r)).sort();
     for (const c of cats) {
-      progress && progress(`Архив ${c}`);
+      progress && progress(I18n.t('catfs.archive', { c }));
       await parseCat(c, c.replace(/\.cat$/, '.dat'), '', false);
     }
     extensions = await readExtensions();
@@ -120,7 +120,7 @@ const CatFS = (() => {
       const base = `extensions/${e.id}/`;
       const ecats = [...files.keys()].filter(r => r.startsWith(base) && /\/(ext|subst)_\d\d\.cat$/.test(r)).sort();
       for (const c of ecats) {
-        progress && progress(`Расширение ${e.id}: ${c.slice(base.length)}`);
+        progress && progress(I18n.t('catfs.ext', { id: e.id, file: c.slice(base.length) }));
         await parseCat(c, c.replace(/\.cat$/, '.dat'), base, /\/subst_\d\d\.cat$/.test(c));
       }
     }

@@ -8,8 +8,9 @@
 'use strict';
 
 const Savegame = (() => {
-  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const fmt = (v, d = 0) => (v == null || isNaN(v) ? '' : Number(v).toLocaleString('ru-RU', { minimumFractionDigits: d, maximumFractionDigits: d }));
+  const esc = I18n.esc;
+  const fmt = (v, d = 0) => I18n.fmt(v, d);
+  const L = (k, v) => I18n.t(k, v);
   const F = { tab: 'stations', q: '', sel: new Set() };
   let R = null;        // the result of the last read (kept in the browser: the map's fog of war and the lists survive a reload)
   const KEY = 'x4builderweb.savegame.v1';
@@ -27,12 +28,16 @@ const Savegame = (() => {
       F.sel = new Set(R.stations.map(s => s.code));
     } catch (e) { R = null; }
   })();
-  const when = ts => (ts ? new Date(ts).toLocaleString('ru-RU') : '');
+  const when = ts => I18n.when(ts);
   // what the map's fog of war is based on: "save name, game time, file date"
   function describe() {
     if (!R) return null;
     const i = R.info || {};
-    return `${i.save ? i.save.name : R.file}${i.game ? ', ' + fmt(Number(i.game.time) / 3600, 1) + ' ч игры' : ''}${R.fileDate ? ', файл от ' + when(R.fileDate) : ''}`;
+    return L('sv.descText', {
+      save: i.save ? i.save.name : R.file,
+      time: i.game ? L('sv.descTime', { h: fmt(Number(i.game.time) / 3600, 1) }) : '',
+      date: R.fileDate ? L('sv.descDate', { d: when(R.fileDate) }) : '',
+    });
   }
   let busy = false, progress = '';
   let sectorNames = null;
@@ -121,7 +126,7 @@ const Savegame = (() => {
       }
       rest = text.slice(i);
       if (rest.length > 1e6) rest = rest.slice(-1e6); // a broken file: no '>' for a megabyte
-      if (bytes - lastReport > 2e7) { lastReport = bytes; onProgress && onProgress(`Прочитано ${fmt(bytes / 1e6)} млн знаков, станций ${res.stations.length}, кораблей ${res.ships.length}`); await new Promise(r => setTimeout(r, 0)); }
+      if (bytes - lastReport > 2e7) { lastReport = bytes; onProgress && onProgress(L('sv.progress', { chars: fmt(bytes / 1e6), st: res.stations.length, sh: res.ships.length })); await new Promise(r => setTimeout(r, 0)); }
     }
     res.time = (Date.now() - res.time) / 1000;
     return res;
@@ -133,14 +138,14 @@ const Savegame = (() => {
     await loadFile(f, root);
   }
   async function loadFile(f, root) {
-    busy = true; progress = 'Чтение ' + f.name; render(root);
+    busy = true; progress = L('sv.reading', { name: f.name }); render(root);
     try {
       await loadSectorNames();
       R = await read(f, t => { progress = t; const e = root.querySelector('#svProgress'); if (e) e.textContent = t; });
       R.file = f.name; R.fileDate = f.lastModified || null; R.readAt = Date.now();
       persist();
       F.sel = new Set(R.stations.map(s => s.code));
-    } catch (e) { progress = 'Ошибка: ' + e.message; R = null; }
+    } catch (e) { progress = L('sv.err', { msg: e.message }); R = null; }
     // the page may have been left while the save was read: #main is another page's then
     busy = false; if (UI.active('savegame')) render(root);
   }
@@ -148,7 +153,7 @@ const Savegame = (() => {
   function toPlanner() {
     const list = R.stations.filter(s => F.sel.has(s.code));
     if (!list.length) return null;
-    const c = Planner.newComplex(`Станции игрока (${R.info.player ? R.info.player.name : 'сохранение'})`);
+    const c = Planner.newComplex(L('sv.complexName', { player: R.info.player ? R.info.player.name : L('sv.defPlayer') }));
     c.stations = list.map(s => {
       const st = Planner.newStation(`${s.code} ${s.name || ''}`.trim());
       for (const [m, n] of s.modules) if (Game.D.modules.has(m)) Planner.addModule(st, m, n);
@@ -165,11 +170,9 @@ const Savegame = (() => {
     if (R && !sectorNames) { loadSectorNames().then(() => { if (UI.active('savegame')) render(root); }); }
     if (!R) {
       root.innerHTML = `<div class="card-lite">
-        <h2>Анализ сохранения</h2>
-        <p>Выберите файл сохранения игры (<code>quicksave.xml.gz</code>, <code>autosave_NN.xml.gz</code>, <code>save_NNN.xml.gz</code>).
-          В Linux они лежат в <code>~/.config/EgoSoft/X4/&lt;id&gt;/save</code>, в Windows — в «Документы/Egosoft/X4/&lt;id&gt;/save».
-          Файл читается потоком прямо в браузере, на это уходит около минуты.</p>
-        <button data-sv="open" class="big" ${busy ? 'disabled' : ''}>Выбрать сохранение</button>
+        <h2>${L('sv.title')}</h2>
+        <p>${L('sv.desc')}</p>
+        <button data-sv="open" class="big" ${busy ? 'disabled' : ''}>${L('sv.pickBtn')}</button>
         <p id="svProgress" class="status">${esc(progress)}</p></div>`;
       return;
     }
@@ -183,26 +186,32 @@ const Savegame = (() => {
         return `<tr><td><input type="checkbox" data-svsel="${esc(s.code)}" ${F.sel.has(s.code) ? 'checked' : ''}></td><td><code>${esc(s.code)}</code></td><td class="nm">${esc(s.name || '')}</td>
           <td>${esc(sectorName(s.sector))}</td><td>${n}</td><td class="small info">${prod}</td></tr>`;
       }).join('');
-      body = `<p><button data-sv="planner" ${F.sel.size ? '' : 'disabled'}>Выбранные станции → в планировщик</button></p>
-        <table class="grid"><thead><tr><th></th><th>Код</th><th>Станция</th><th>Сектор</th><th>Модулей</th><th>Производство</th></tr></thead><tbody>${rows || '<tr><td colspan="6" class="hint">Нет станций</td></tr>'}</tbody></table>`;
+      body = `<p><button data-sv="planner" ${F.sel.size ? '' : 'disabled'}>${L('sv.toPlanner')}</button></p>
+        <table class="grid"><thead><tr><th></th><th>${L('sv.colCode')}</th><th>${L('st.totStation')}</th><th>${L('sv.colSector')}</th><th>${L('st.totModules')}</th><th>${L('w.secProd')}</th></tr></thead><tbody>${rows || `<tr><td colspan="6" class="hint">${L('sv.noStations')}</td></tr>`}</tbody></table>`;
     } else {
       const ships = R.ships.filter(s => !q || (s.name || '').toLowerCase().includes(q) || (s.code || '').toLowerCase().includes(q) || sectorName(s.sector).toLowerCase().includes(q) || (s.macro || '').includes(q));
       const byClass = {};
       for (const s of R.ships) byClass[s.cls] = (byClass[s.cls] || 0) + 1;
       body = `<p class="small">${Object.entries(byClass).sort().map(([k, v]) => `${CLASS[k] || k}: ${v}`).join(' · ')}</p>
-        <table class="grid"><thead><tr><th>Код</th><th>Корабль</th><th>Модель</th><th>Кл.</th><th>Сектор</th></tr></thead><tbody>${ships.slice(0, 2000).map(s => `<tr><td><code>${esc(s.code)}</code></td>
-          <td class="nm">${esc(s.name || '')}</td><td class="small">${esc(s.macro)}</td><td>${CLASS[s.cls] || ''}</td><td>${esc(sectorName(s.sector))}${s.docked ? ' <small>(в доке)</small>' : ''}</td></tr>`).join('')}</tbody></table>
-        ${ships.length > 2000 ? `<p class="small">Показаны первые 2000 из ${ships.length}</p>` : ''}`;
+        <table class="grid"><thead><tr><th>${L('sv.colCode')}</th><th>${L('sb.colShip')}</th><th>${L('sv.colModel')}</th><th>${L('sh.colCls')}</th><th>${L('sv.colSector')}</th></tr></thead><tbody>${ships.slice(0, 2000).map(s => `<tr><td><code>${esc(s.code)}</code></td>
+          <td class="nm">${esc(s.name || '')}</td><td class="small">${esc(s.macro)}</td><td>${CLASS[s.cls] || ''}</td><td>${esc(sectorName(s.sector))}${s.docked ? ` <small>${L('sv.docked')}</small>` : ''}</td></tr>`).join('')}</tbody></table>
+        ${ships.length > 2000 ? `<p class="small">${L('sv.shown2000', { n: ships.length })}</p>` : ''}`;
     }
     root.innerHTML = `<div class="svhead">
         <h2>${esc(i.save ? i.save.name : R.file)}</h2>
-        <p class="small">${esc(R.file)} · игрок ${esc(i.player ? i.player.name : '')} · ${i.player ? fmt(Number(i.player.money)) + ' Кр' : ''}
-          · время игры ${i.game ? fmt(Number(i.game.time) / 3600, 1) + ' ч' : ''} · версия ${esc(i.game ? i.game.version : '')} · прочитано за ${fmt(R.time, 1)} с
-          <button data-sv="open">Другое сохранение</button> <button data-sv="forget">Забыть сохранение</button></p>
-        <p class="small">Файл от ${esc(when(R.fileDate))}, прочитан ${esc(when(R.readAt))}. По нему карта показывает туман войны и владельцев секторов; запомнено в этом браузере.</p>
-        <div class="filters"><button data-svtab="stations" class="${F.tab === 'stations' ? 'on' : ''}">Станции (${R.stations.length})</button>
-          <button data-svtab="ships" class="${F.tab === 'ships' ? 'on' : ''}">Корабли (${R.ships.length})</button>
-          <input id="svq" placeholder="Поиск" value="${esc(F.q)}"></div>
+        <p class="small">${L('sv.meta1', {
+          file: esc(R.file),
+          player: esc(i.player ? i.player.name : ''),
+          money: i.player ? fmt(Number(i.player.money)) + ' ' + L('unit.cr') : '',
+          time: i.game ? fmt(Number(i.game.time) / 3600, 1) + ' ' + L('unit.h') : '',
+          ver: esc(i.game ? i.game.version : ''),
+          sec: fmt(R.time, 1),
+        })}
+          <button data-sv="open">${L('sv.openOther')}</button> <button data-sv="forget">${L('sv.forget')}</button></p>
+        <p class="small">${L('sv.meta2', { fdate: esc(when(R.fileDate)), rdate: esc(when(R.readAt)) })}</p>
+        <div class="filters"><button data-svtab="stations" class="${F.tab === 'stations' ? 'on' : ''}">${L('sv.tabStations', { n: R.stations.length })}</button>
+          <button data-svtab="ships" class="${F.tab === 'ships' ? 'on' : ''}">${L('sv.tabShips', { n: R.ships.length })}</button>
+          <input id="svq" placeholder="${esc(L('common.search'))}" value="${esc(F.q)}"></div>
       </div>${body}`;
   }
 

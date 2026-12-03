@@ -8,8 +8,10 @@
 'use strict';
 
 const Terraform = (() => {
-  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const fmt = (v, d = 0) => (v == null || isNaN(v) ? '' : Number(v).toLocaleString('ru-RU', { minimumFractionDigits: d, maximumFractionDigits: d }));
+  const esc = I18n.esc;
+  const fmt = (v, d = 0) => I18n.fmt(v, d);
+  const L = (k, v) => I18n.t(k, v);
+  const dur = s => I18n.fmtTime(s);
   const F = { q: '', group: '', sel: null };
   let T = null, loading = null; // {stats: Map, groups: [], projects: Map, shipNames: Map}
 
@@ -81,11 +83,10 @@ const Terraform = (() => {
     if (c.min != null && c.max != null) parts.push(c.min === c.max ? `= ${c.min}` : `${c.min}…${c.max}`);
     else if (c.min != null) parts.push(`≥ ${c.min}`);
     else if (c.max != null) parts.push(`≤ ${c.max}`);
-    if (c.minvalue != null) parts.push(`значение ≥ ${fmt(Number(c.minvalue))}`);
-    if (c.maxvalue != null) parts.push(`значение ≤ ${fmt(Number(c.maxvalue))}`);
+    if (c.minvalue != null) parts.push(L('tf.minVal', { v: fmt(Number(c.minvalue)) }));
+    if (c.maxvalue != null) parts.push(L('tf.maxVal', { v: fmt(Number(c.maxvalue)) }));
     return `${esc(n)} ${esc(parts.join(', '))}`;
   }
-  const dur = s => { s = Number(s) || 0; const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return (h ? `${h} ч ` : '') + `${m} мин`; };
 
   function card(p) {
     const r = p.resources;
@@ -100,53 +101,53 @@ const Terraform = (() => {
         const cost = amount * (ware ? ware.price.max : 0); total += cost;
         return `<tr><td><a href="#" data-goware="${esc(w.ware)}">${esc(Game.wareName(w.ware))}</a></td><td>${fmt(amount)}</td><td>${fmt(cost)}</td></tr>`;
       }).join('');
-      resHtml = `<h3>Ресурсы</h3><table class="grid"><thead><tr><th>Товар</th><th>Кол-во</th><th>Кр (макс. цены)</th></tr></thead><tbody>${rows}</tbody>
-        <tfoot><tr><td>Цена проекта</td><td></td><td>${fmt(r.price || total)}</td></tr></tfoot></table>`;
+      resHtml = `<h3>${L('tf.resTitle')}</h3><table class="grid"><thead><tr><th>${L('st.balWare')}</th><th>${L('common.qty')}</th><th>${L('tf.maxCr')}</th></tr></thead><tbody>${rows}</tbody>
+        <tfoot><tr><td>${L('tf.projPrice')}</td><td></td><td>${fmt(r.price || total)}</td></tr></tfoot></table>`;
     }
-    const cond = p.conditions.length ? `<h3>Условия</h3><ul>${p.conditions.map(c => `<li>${condText(c)}</li>`).join('')}</ul>` : '';
-    const eff = p.effects.length ? `<h3>Эффекты</h3><table class="grid"><tbody>${p.effects.map(e => {
+    const cond = p.conditions.length ? `<h3>${L('tf.cond')}</h3><ul>${p.conditions.map(c => `<li>${condText(c)}</li>`).join('')}</ul>` : '';
+    const eff = p.effects.length ? `<h3>${L('tf.eff')}</h3><table class="grid"><tbody>${p.effects.map(e => {
       const ch = Number(e.change) || 0;
-      const lim = [e.min != null ? `не ниже ${e.min}` : '', e.max != null ? `не выше ${e.max}` : ''].filter(Boolean).join(', ');
+      const lim = [e.min != null ? L('tf.notBelow', { v: e.min }) : '', e.max != null ? L('tf.notAbove', { v: e.max }) : ''].filter(Boolean).join(', ');
       return `<tr><td>${esc(statName(e.stat))}</td><td class="${ch > 0 ? 'pos' : ch < 0 ? 'neg' : ''}">${ch > 0 ? '+' : ''}${fmt(ch)}${e.value != null ? ' (' + esc(e.value) + ')' : ''}</td><td class="small">${esc(lim)}</td></tr>`;
     }).join('')}</tbody></table>` : '';
     // side effects: a setback of the progress, a stat change, or another project started (with its text)
-    const side = p.sideeffects.length ? `<h3>Побочные эффекты</h3><ul>${p.sideeffects.map(s => {
+    const side = p.sideeffects.length ? `<h3>${L('tf.side')}</h3><ul>${p.sideeffects.map(s => {
       const a = [];
       if (s.text) a.push(esc(Game.text(s.text)));
-      if (s.setback) a.push(`откат прогресса на ${esc(s.setback)}%`);
+      if (s.setback) a.push(L('tf.setback', { v: esc(s.setback) }));
       if (s.stat) a.push(`${esc(statName(s.stat))} ${Number(s.change) > 0 ? '+' : ''}${esc(s.change || '')}`);
-      if (s.project) a.push(`запускает ${plink(s.project)}`);
-      return `<li class="${s.beneficial === 'false' ? 'neg' : ''}">${a.join('; ')}${s.chance ? ` — шанс ${esc(s.chance)}%` : ''}</li>`;
+      if (s.project) a.push(L('tf.starts') + plink(s.project));
+      return `<li class="${s.beneficial === 'false' ? 'neg' : ''}">${a.join('; ')}${s.chance ? L('tf.chance', { v: esc(s.chance) }) : ''}</li>`;
     }).join('')}</ul>` : '';
-    const del = p.deliveries.length ? `<h3>Доставка</h3><table class="grid"><thead><tr><th>Дрон</th><th>Кол-во</th><th>Сборка, с</th></tr></thead><tbody>${p.deliveries.map(d => `<tr><td>${esc(T.shipNames.get(d.macro) || d.macro)}</td><td>${fmt(Number(d.amount))}</td><td>${fmt(Number(d.buildduration))}</td></tr>`).join('')}</tbody></table>` : '';
-    const reb = p.rebates.length ? `<h3>Скидки</h3><ul>${p.rebates.map(b => `<li>${b.ware ? `<a href="#" data-goware="${esc(b.ware)}">${esc(Game.wareName(b.ware))}</a>` : 'группа ' + esc(Game.groupName(b.waregroup))}: ${esc(b.value)}%</li>`).join('')}</ul>` : '';
-    const rel = [p.removed.length ? `<p>Убирает проекты: ${p.removed.map(plink).join(', ')}</p>` : '', p.blocked.length ? `<p>Блокирует: ${p.blocked.map(plink).join(', ')}</p>` : '',
-      p.blockedGroups.length ? `<p>Блокирует группы: ${p.blockedGroups.map(g => esc(Game.text((T.groups.find(x => x.id === g) || {}).name) || g)).join(', ')}</p>` : ''].join('');
+    const del = p.deliveries.length ? `<h3>${L('tf.deliv')}</h3><table class="grid"><thead><tr><th>${L('tf.drone')}</th><th>${L('common.qty')}</th><th>${L('tf.buildSec')}</th></tr></thead><tbody>${p.deliveries.map(d => `<tr><td>${esc(T.shipNames.get(d.macro) || d.macro)}</td><td>${fmt(Number(d.amount))}</td><td>${fmt(Number(d.buildduration))}</td></tr>`).join('')}</tbody></table>` : '';
+    const reb = p.rebates.length ? `<h3>${L('tf.rebates')}</h3><ul>${p.rebates.map(b => `<li>${b.ware ? `<a href="#" data-goware="${esc(b.ware)}">${esc(Game.wareName(b.ware))}</a>` : L('tf.groupPfx') + esc(Game.groupName(b.waregroup))}: ${esc(b.value)}%</li>`).join('')}</ul>` : '';
+    const rel = [p.removed.length ? `<p>${L('tf.removes', { list: p.removed.map(plink).join(', ') })}</p>` : '', p.blocked.length ? `<p>${L('tf.blocks', { list: p.blocked.map(plink).join(', ') })}</p>` : '',
+      p.blockedGroups.length ? `<p>${L('tf.blocksGrp', { list: p.blockedGroups.map(g => esc(Game.text((T.groups.find(x => x.id === g) || {}).name) || g)).join(', ') })}</p>` : ''].join('');
     const removedBy = [...T.projects.values()].filter(x => x.removed.includes(p.id) || x.blocked.includes(p.id));
     const grp = T.groups.find(g => g.id === p.group);
     return `<h2>${esc(Game.text(p.name) || p.id)}</h2>
       <table class="grid facts"><tbody>
-        <tr><td>Идентификатор</td><td><code>${esc(p.id)}</code>${p._ext ? ` <span class="tag">${esc(p._ext)}</span>` : ''}</td></tr>
-        <tr><td>Группа</td><td>${esc(grp ? Game.text(grp.name) : p.group)}</td></tr>
-        ${p.duration ? `<tr><td>Длительность</td><td>${dur(p.duration)}</td></tr>` : ''}
-        ${p.repeatcooldown != null ? `<tr><td>Повтор</td><td>${Number(p.repeatcooldown) ? 'через ' + dur(p.repeatcooldown) : 'можно повторять сразу'}</td></tr>` : ''}
-        ${p.chance ? `<tr><td>Шанс</td><td>${esc(p.chance)}%</td></tr>` : ''}
-        ${p.resilient === 'true' ? '<tr><td>Устойчивый</td><td>эффект не откатывается</td></tr>' : ''}
+        <tr><td>${L('common.id')}</td><td><code>${esc(p.id)}</code>${p._ext ? ` <span class="tag">${esc(p._ext)}</span>` : ''}</td></tr>
+        <tr><td>${L('common.group')}</td><td>${esc(grp ? Game.text(grp.name) : p.group)}</td></tr>
+        ${p.duration ? `<tr><td>${L('tf.dur')}</td><td>${dur(p.duration)}</td></tr>` : ''}
+        ${p.repeatcooldown != null ? `<tr><td>${L('tf.repeat')}</td><td>${Number(p.repeatcooldown) ? L('tf.repeatAfter', { d: dur(p.repeatcooldown) }) : L('tf.repeatNow')}</td></tr>` : ''}
+        ${p.chance ? `<tr><td>${L('tf.chanceLbl')}</td><td>${esc(p.chance)}%</td></tr>` : ''}
+        ${p.resilient === 'true' ? `<tr><td>${L('tf.resilient')}</td><td>${L('tf.resilientDesc')}</td></tr>` : ''}
       </tbody></table>
       ${Game.text(p.description) ? `<p class="small desc">${esc(Game.text(p.description))}</p>` : ''}
       ${cond}${eff}${side}${resHtml}${reb}${del}${rel}
-      ${removedBy.length ? `<p class="small">Убирается или блокируется проектами: ${removedBy.map(x => plink(x.id)).join(', ')}</p>` : ''}`;
+      ${removedBy.length ? `<p class="small">${L('tf.removedBy', { list: removedBy.map(x => plink(x.id)).join(', ') })}</p>` : ''}`;
   }
 
   async function render(root) {
-    if (!T) { root.innerHTML = '<p class="hint">Загрузка терраформирования…</p>'; await load(); if (!UI.active('terraform')) return; }
+    if (!T) { root.innerHTML = `<p class="hint">${I18n.t('tf.loading')}</p>`; await load(); if (!UI.active('terraform')) return; }
     const q = F.q.toLowerCase();
     const shown = [...T.projects.values()].filter(p => (!F.group || p.group === F.group) && (!q || (Game.text(p.name) || '').toLowerCase().includes(q) || p.id.toLowerCase().includes(q)));
     if (!F.sel || !T.projects.has(F.sel)) F.sel = shown[0] ? shown[0].id : null;
     let rows = '';
     const renderGroup = (gid, gname, list) => {
       if (!list.length) return;
-      list.sort((a, b) => (Game.text(a.name) || a.id).localeCompare(Game.text(b.name) || b.id));
+      list.sort((a, b) => (Game.text(a.name) || a.id).localeCompare(Game.text(b.name) || b.id, I18n.locale()));
       rows += `<tr class="grp"><td colspan="3">${esc(gname)} <small>${list.length}</small></td></tr>`;
       rows += list.map(p => `<tr data-proj="${esc(p.id)}" class="${p.id === F.sel ? 'on' : ''}"><td class="nm">${esc(Game.text(p.name) || p.id)}</td>
         <td class="small info">${p.effects.map(e => `${esc(statName(e.stat))} ${Number(e.change) > 0 ? '+' : ''}${esc(e.change)}`).join(', ')}</td>
@@ -154,18 +155,18 @@ const Terraform = (() => {
     };
     const knownGroups = new Set(T.groups.map(g => g.id));
     for (const g of T.groups) renderGroup(g.id, Game.text(g.name) || g.id, shown.filter(p => p.group === g.id));
-    renderGroup('', 'Прочее', shown.filter(p => !knownGroups.has(p.group)));
+    renderGroup('', I18n.t('common.other'), shown.filter(p => !knownGroups.has(p.group)));
     // the stats and their ranges, as the game's planet screen
     const stats = [...T.stats.values()].map(s => `<tr><td>${esc(Game.text(s.name) || s.id)}</td><td class="small">${s.ranges.filter(r => r.description || r.state !== '0').map(r => `≤${esc(r.end)}${r.habitable === 'false' ? ' ✗' : ''}`).join(' · ')}</td><td>${esc(s.default)}</td></tr>`).join('');
     const sel = T.projects.get(F.sel);
     root.innerHTML = `<div class="wares">
       <section class="wlist">
         <div class="filters">
-          <input id="tq" placeholder="Поиск проекта" value="${esc(F.q)}">
-          <select id="tgroup"><option value="">Все группы</option>${T.groups.map(g => `<option value="${esc(g.id)}" ${g.id === F.group ? 'selected' : ''}>${esc(Game.text(g.name) || g.id)}</option>`).join('')}</select>
+          <input id="tq" placeholder="${esc(I18n.t('tf.search'))}" value="${esc(F.q)}">
+          <select id="tgroup"><option value="">${I18n.t('common.allGroups')}</option>${T.groups.map(g => `<option value="${esc(g.id)}" ${g.id === F.group ? 'selected' : ''}>${esc(Game.text(g.name) || g.id)}</option>`).join('')}</select>
         </div>
-        <table class="grid wtab mtab"><thead><tr><th>Проект</th><th>Эффекты</th><th>Цена</th></tr></thead><tbody>${rows || '<tr><td class="hint">Ничего не найдено</td></tr>'}</tbody></table>
-        <details><summary>Показатели планеты</summary><table class="grid"><thead><tr><th>Показатель</th><th>Границы (✗ — непригодно)</th><th>Начало</th></tr></thead><tbody>${stats}</tbody></table></details>
+        <table class="grid wtab mtab"><thead><tr><th>${I18n.t('tf.colProj')}</th><th>${I18n.t('tf.eff')}</th><th>${I18n.t('common.price')}</th></tr></thead><tbody>${rows || `<tr><td class="hint">${I18n.t('common.nothing')}</td></tr>`}</tbody></table>
+        <details><summary>${I18n.t('tf.planetStats')}</summary><table class="grid"><thead><tr><th>${I18n.t('tf.colStat')}</th><th>${I18n.t('tf.colRanges')}</th><th>${I18n.t('tf.colDefault')}</th></tr></thead><tbody>${stats}</tbody></table></details>
       </section>
       <section class="wcard">${sel ? card(sel) : ''}</section></div>`;
   }

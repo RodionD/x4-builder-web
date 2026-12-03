@@ -29,7 +29,7 @@ const Game = (() => {
 
   // ---------- texts ----------
   async function loadTexts(lang, progress) {
-    progress && progress(`Тексты (язык ${lang})`);
+    progress && progress(I18n.t('gd.texts', { lang }));
     D.texts = new Map();
     const add = doc => {
       if (!doc) return;
@@ -87,10 +87,10 @@ const Game = (() => {
   const wareList = el => [...el.children].filter(c => c.tagName === 'ware').map(c => ({ ware: c.getAttribute('ware'), amount: num(c.getAttribute('amount')) || 0 }));
 
   async function loadWares(progress) {
-    progress && progress('Товары');
+    progress && progress(I18n.t('gd.wares'));
     D.wares = new Map(); D.wareByComponent = new Map(); D.methodRace = new Map();
     const doc = await XmlDiff.loadPatched('libraries/wares.xml', log);
-    if (!doc) throw new Error('libraries/wares.xml не найден');
+    if (!doc) throw new Error(I18n.t('gd.missingWares'));
     const root = doc.documentElement;
     for (const p of root.children) {
       if (p.tagName !== 'production') continue;
@@ -163,10 +163,10 @@ const Game = (() => {
 
   // ---------- macros ----------
   async function loadMacroIndex(progress) {
-    progress && progress('Индекс макросов');
+    progress && progress(I18n.t('gd.macros'));
     D.macros = new Map();
     const doc = await XmlDiff.loadPatched('index/macros.xml', log);
-    if (!doc) throw new Error('index/macros.xml не найден');
+    if (!doc) throw new Error(I18n.t('gd.missingMacros'));
     for (const e of doc.getElementsByTagName('entry')) D.macros.set(e.getAttribute('name').toLowerCase(), e.getAttribute('value'));
   }
 
@@ -334,7 +334,7 @@ const Game = (() => {
       let doc;
       try { doc = await XmlDiff.loadPatched(v + '.xml', log); } catch (e) { log(e.message); doc = null; }
       done++;
-      if (progress && done % 40 === 0) progress(`Модули станций: ${done} из ${paths.length}`);
+      if (progress && done % 40 === 0) progress(I18n.t('gd.modulesProgress', { done, total: paths.length }));
       if (!doc) return;
       const ext = (v.match(/^extensions\/([^/]+)\//) || [])[1] || null;
       for (const mac of doc.getElementsByTagName('macro')) {
@@ -373,7 +373,7 @@ const Game = (() => {
     await loadMacroIndex(progress);
     await loadComponentIndex();
     await loadModules(progress);
-    progress && progress(`Готово: модулей ${D.modules.size}, товаров ${D.wares.size}`);
+    progress && progress(I18n.t('gd.ready', { mods: D.modules.size, wares: D.wares.size }));
   }
 
   // display helpers

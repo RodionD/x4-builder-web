@@ -11,15 +11,16 @@
 'use strict';
 
 const Logistics = (() => {
-  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const fmt = (v, d = 0) => (v == null || isNaN(v) ? '' : Number(v).toLocaleString('ru-RU', { minimumFractionDigits: d, maximumFractionDigits: d }));
+  const esc = I18n.esc;
+  const fmt = (v, d = 0) => I18n.fmt(v, d);
+  const T = (k, v) => I18n.t(k, v);
   // the groups: transport of the wares, kind of ship, default trip minutes
   const GROUPS = [
-    { id: 'trade', name: 'Грузовики', transport: 'container', mine: false, trip: 20 },
-    { id: 'solid', name: 'Шахтёры (руда, кремний, лёд, нивидий)', transport: 'solid', mine: true, trip: 40 },
-    { id: 'liquid', name: 'Шахтёры газа (водород, гелий, метан)', transport: 'liquid', mine: true, trip: 40 },
+    { id: 'trade', transport: 'container', mine: false, trip: 20 },
+    { id: 'solid', transport: 'solid', mine: true, trip: 40 },
+    { id: 'liquid', transport: 'liquid', mine: true, trip: 40 },
     // raw scrap (rawscrap, rawkhaakscrap: tag "recycling", no production) comes from wrecks the station's tugs bring in
-    { id: 'salvage', name: 'Буксиры (обломки для переработки)', transport: 'solid', mine: true, salvage: true, trip: 30 },
+    { id: 'salvage', transport: 'solid', mine: true, salvage: true, trip: 30 },
   ];
   // 20% headroom on miners and tugs against field travel, unequal multi-mineral split, and docking delays
   const MINE_RESERVE = 1.2;
@@ -90,39 +91,39 @@ const Logistics = (() => {
 
   async function ensure(rerender) {
     if (Ships.api.loaded || loading) return;
-    loading = 'Загрузка кораблей…';
+    loading = T('lg.loading');
     try { await Ships.api.load(t => { loading = t; }); } finally { loading = ''; }
     rerender();
   }
 
   function render(st, el, rerender) {
     const o = opts(st);
-    const head = `<h3>Грузовики, шахтёры и буксиры <button data-lgtoggle class="small">${o.open ? 'скрыть' : 'показать'}</button></h3>`;
+    const head = `<h3>${T('lg.title')} <button data-lgtoggle class="small">${o.open ? T('common.hide') : T('common.show')}</button></h3>`;
     if (!o.open) { el.innerHTML = head; return; }
-    if (!Ships.api.loaded) { el.innerHTML = head + `<p class="hint">${esc(loading || 'Нужны данные кораблей…')}</p>`; ensure(rerender); return; }
+    if (!Ships.api.loaded) { el.innerHTML = head + `<p class="hint">${esc(loading || T('lg.needData'))}</p>`; ensure(rerender); return; }
     const rows = compute(st);
-    if (!rows.length) { el.innerHTML = head + '<p class="hint">Станции нечего возить: баланс товаров нулевой.</p>'; return; }
+    if (!rows.length) { el.innerHTML = head + `<p class="hint">${T('lg.zeroBal')}</p>`; return; }
     const races = [...new Set(Ships.api.ships().filter(s => s.ware && s.race && (s.purpose === 'trade' || s.purpose === 'mine')).map(s => s.race))].filter(r => !['xenon', 'khaak'].includes(r));
     const race = rows[0].race;
     let total = 0;
+    const m3 = T('unit.m3'), cr = T('unit.cr');
     const body = rows.map(x => {
       total += x.price;
       const wares = x.d.wares.sort((a, b) => b.v - a.v).map(w => `${w.dir === 'in' ? '↓' : '↑'} ${esc(Game.wareName(w.id))} ${fmt(w.v)}`).join(', ');
-      const sel = x.cand.length ? `<select data-lgship="${x.g.id}">${x.cand.map(s => `<option value="${esc(s.macro)}" ${x.ship === s ? 'selected' : ''}>${esc(Ships.api.shipName(s))} · ${fmt(x.g.salvage ? salvageCap(s) : s.cargo[x.g.transport])} м³${x.g.salvage ? '/рейс' : ''}</option>`).join('')}</select>` : '<span class="warn">нет кораблей</span>';
-      const note = x.g.salvage ? `<div class="small">модулей первичной переработки: ${x.proc}; по объёму обломков +20% запас (не меньше ${x.proc})</div>` : x.g.mine && x.d.out ? '<div class="small warn">излишек этого сырья шахтёры не вывозят</div>' : '';
-      const inout = x.g.mine ? `ввоз ${fmt(x.d.in)} м³/ч` : `ввоз ${fmt(x.d.in)} · вывоз ${fmt(x.d.out)} м³/ч`;
+      const sel = x.cand.length ? `<select data-lgship="${x.g.id}">${x.cand.map(s => `<option value="${esc(s.macro)}" ${x.ship === s ? 'selected' : ''}>${esc(Ships.api.shipName(s))} · ${fmt(x.g.salvage ? salvageCap(s) : s.cargo[x.g.transport])} ${m3}${x.g.salvage ? T('lg.perTrip') : ''}</option>`).join('')}</select>` : `<span class="warn">${T('lg.noShips')}</span>`;
+      const note = x.g.salvage ? `<div class="small">${T('lg.salvageNote', { proc: x.proc })}</div>` : x.g.mine && x.d.out ? `<div class="small warn">${T('lg.mineSurplus')}</div>` : '';
+      const inout = x.g.mine ? T('lg.inOnly', { in: fmt(x.d.in) }) : T('lg.inOut', { in: fmt(x.d.in), out: fmt(x.d.out) });
       return `<div class="lgcard">
-        <div class="lghead"><b>${esc(x.g.name)}</b><span class="lgneed">нужно <b>${x.n}</b>${x.price ? ` · ${fmt(x.price)} Кр` : ''}</span></div>
-        <div class="small">${inout}${x.perShip ? ` · загрузка ${fmt(x.vol / x.perShip * 100 / Math.max(1, x.n))}%` : ''}</div>
-        <div class="lgctl">${sel}<label>рейс, мин <input type="number" min="1" max="600" step="1" value="${esc(x.trip)}" data-lgtrip="${x.g.id}" title="${x.g.salvage ? 'Минут на рейс буксира за обломками и обратно' : 'Минут на рейс туда и обратно (у шахтёра — с добычей)'}"></label></div>
-        <div class="small lgwares">${wares} м³/ч</div>${note}</div>`;
+        <div class="lghead"><b>${esc(T('lg.' + x.g.id))}</b><span class="lgneed">${T('lg.need')} <b>${x.n}</b>${x.price ? ` · ${fmt(x.price)} ${cr}` : ''}</span></div>
+        <div class="small">${inout}${x.perShip ? T('lg.loadPct', { pct: fmt(x.vol / x.perShip * 100 / Math.max(1, x.n)) }) : ''}</div>
+        <div class="lgctl">${sel}<label>${T('lg.tripMin')} <input type="number" min="1" max="600" step="1" value="${esc(x.trip)}" data-lgtrip="${x.g.id}" title="${esc(x.g.salvage ? T('lg.tripTitleSalvage') : T('lg.tripTitleMine'))}"></label></div>
+        <div class="small lgwares">${wares} ${m3}/${T('unit.h')}</div>${note}</div>`;
     }).join('');
     el.innerHTML = head + `<div class="filters">
-        <label>раса <select id="lgRace">${races.sort((a, b) => Game.raceName(a).localeCompare(Game.raceName(b))).map(r => `<option value="${esc(r)}" ${r === race ? 'selected' : ''}>${esc(Game.raceName(r))}</option>`).join('')}</select></label>
-        <label>размер <select id="lgSize">${Object.entries(SIZES).map(([k, v]) => `<option value="${k}" ${o.size === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>
+        <label>${T('lg.race')} <select id="lgRace">${races.sort((a, b) => Game.raceName(a).localeCompare(Game.raceName(b), I18n.locale())).map(r => `<option value="${esc(r)}" ${r === race ? 'selected' : ''}>${esc(Game.raceName(r))}</option>`).join('')}</select></label>
+        <label>${T('lg.size')} <select id="lgSize">${Object.entries(SIZES).map(([k, v]) => `<option value="${k}" ${o.size === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>
       ${body}
-      <p class="small">Оценка: корабль за рейс перевозит полный трюм; у шахтёров и буксиров заложен +20% запас на добычу, распределение ресурсов и стыковку. Поправьте время рейса под расстояния в вашем секторе.
-        Грузовики считаются по большему из ввоза и вывоза. Цена — корпус без оснащения${total ? `, всего ≈ ${fmt(total)} Кр` : ''}.</p>`;
+      <p class="small">${T('lg.note', { tot: total ? T('lg.noteTot', { tot: fmt(total) }) : '' })}</p>`;
   }
 
   // events (from ui.js); true when handled

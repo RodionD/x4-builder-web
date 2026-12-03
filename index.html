@@ -9,55 +9,59 @@
 <body>
 <header class="top">
   <h1>X4 Builder <span>Web</span></h1>
-  <span class="copy small">по <a href="https://www.elite-games.ru/conference/viewtopic.php?t=65406&amp;highlight=builder" target="_blank" rel="noopener">X4 Builder</a> © <a href="https://www.elite-games.ru/conference/profile.php?mode=viewprofile&amp;u=33188" target="_blank" rel="noopener">alexusvm</a>, 2018–2025</span> <span class="small" id="appVersion" title="Версия X4 Builder Web (CHANGELOG.md)">· v1.0.0</span>
-  <nav class="pages" id="pages" hidden><button data-page="stations" class="on">Станции</button><button data-page="wares">Товары</button><button data-page="mods">Моды</button><button data-page="terraform">Терраформирование</button><button data-page="factions">Фракции</button><button data-page="diplomacy">Дипломатия</button><button data-page="ships">Корабли</button><button data-page="military">Вооружение</button><button data-page="savegame">Сохранение</button><button data-page="map">Карта</button></nav>
-  <label>Язык игры
+  <span class="copy small" data-i18n-html="top.credit">по <a href="https://www.elite-games.ru/conference/viewtopic.php?t=65406&amp;highlight=builder" target="_blank" rel="noopener">X4 Builder</a> © <a href="https://www.elite-games.ru/conference/profile.php?mode=viewprofile&amp;u=33188" target="_blank" rel="noopener">alexusvm</a>, 2018–2025</span> <span class="small" id="appVersion" data-i18n-title="top.verTitle" title="Версия X4 Builder Web (CHANGELOG.md)">· v1.0.0</span>
+  <nav class="pages" id="pages" hidden><button data-page="stations" class="on" data-i18n="nav.stations">Станции</button><button data-page="wares" data-i18n="nav.wares">Товары</button><button data-page="mods" data-i18n="nav.mods">Моды</button><button data-page="terraform" data-i18n="nav.terraform">Терраформирование</button><button data-page="factions" data-i18n="nav.factions">Фракции</button><button data-page="diplomacy" data-i18n="nav.diplomacy">Дипломатия</button><button data-page="ships" data-i18n="nav.ships">Корабли</button><button data-page="military" data-i18n="nav.military">Вооружение</button><button data-page="savegame" data-i18n="nav.savegame">Сохранение</button><button data-page="map" data-i18n="nav.map">Карта</button></nav>
+  <label><span data-i18n="top.uiLang">Интерфейс</span>
+    <select id="uiLang">
+      <option value="auto">Авто</option><option value="ru">Русский</option><option value="en">English</option>
+    </select></label>
+  <label><span data-i18n="top.gameLang">Язык игры</span>
     <select id="lang">
       <option value="7">Русский</option><option value="44">English</option><option value="49">Deutsch</option>
       <option value="33">Français</option><option value="39">Italiano</option><option value="34">Español</option>
       <option value="48">Polski</option><option value="55">Português</option><option value="81">日本語</option>
       <option value="82">한국어</option><option value="86">简体中文</option><option value="88">繁體中文</option>
     </select></label>
-  <label>Баланс <select id="period"></select></label>
-  <label>Цены <select id="priceMode"><option value="min">минимальные</option><option value="avg">средние</option><option value="max">максимальные</option></select></label>
+  <label><span data-i18n="top.period">Баланс</span> <select id="period"></select></label>
+  <label><span data-i18n="top.prices">Цены</span> <select id="priceMode"><option value="min" data-i18n="price.min">минимальные</option><option value="avg" data-i18n="price.avg">средние</option><option value="max" data-i18n="price.max">максимальные</option></select></label>
   <span id="gameInfo" class="small"></span>
   <span class="grow"></span>
-  <button data-act="extensions">Расширения</button>
-  <button data-act="reload" title="Выбрать другую папку игры (запоминается)">Изменить папку игры</button>
+  <button data-act="extensions" data-i18n="top.extensions">Расширения</button>
+  <button data-act="reload" data-i18n="top.reload" data-i18n-title="top.reloadTitle" title="Выбрать другую папку игры (запоминается)">Изменить папку игры</button>
 </header>
 
 <section id="start">
   <div class="card">
-    <h2>Планировщик станций X4: Foundations</h2>
-    <p>Укажите папку установленной игры — ту, где лежат <code>01.cat</code> … <code>09.cat</code> и папка <code>extensions</code>
+    <h2 data-i18n="start.title">Планировщик станций X4: Foundations</h2>
+    <p data-i18n-html="start.desc">Укажите папку установленной игры — ту, где лежат <code>01.cat</code> … <code>09.cat</code> и папка <code>extensions</code>
       (в Steam: <code>…/steamapps/common/X4 Foundations</code>). Данные читаются прямо в браузере, никуда не отправляются.</p>
     <p id="lastFolder" hidden><button id="lastFolderBtn" class="big"></button></p>
-    <button id="pickBtn" class="big">Выбрать папку игры</button>
+    <button id="pickBtn" class="big" data-i18n="start.pick">Выбрать папку игры</button>
     <input id="dirInput" type="file" webkitdirectory directory multiple hidden>
     <input id="planDirInput" type="file" webkitdirectory directory multiple hidden>
-    <p class="small" id="altPick">Браузер не даёт выбрать папку (Windows: игра в <code>Program Files</code> — «содержит системные файлы»)? <a href="#" id="altPickBtn">Открыть её как набор файлов</a> — работает везде, но папку придётся выбирать при каждом открытии.</p>
-    <p id="pickNote" class="small" hidden>Этот браузер покажет окно «загрузить файлы»: файлы не загружаются в сеть, браузер только даёт странице их прочитать. Запомнить папку он не умеет: её придётся выбирать при каждом открытии (в Chrome, Edge, Opera, Яндекс.Браузере папка запоминается).</p>
-    <p id="status" class="status">Выберите папку игры</p>
-    <p class="small copy">Браузерная версия программы <a href="https://www.elite-games.ru/conference/viewtopic.php?t=65406&amp;highlight=builder" target="_blank" rel="noopener">X4 Builder</a> (elite-games.ru). Copyright © <a href="https://www.elite-games.ru/conference/profile.php?mode=viewprofile&amp;u=33188" target="_blank" rel="noopener">alexusvm</a>, 2018–2025.</p>
+    <p class="small" id="altPick" data-i18n-html="start.altPick">Браузер не даёт выбрать папку (Windows: игра в <code>Program Files</code> — «содержит системные файлы»)? <a href="#" id="altPickBtn">Открыть её как набор файлов</a> — работает везде, но папку придётся выбирать при каждом открытии.</p>
+    <p id="pickNote" class="small" hidden data-i18n="start.pickNote">Этот браузер покажет окно «загрузить файлы»: файлы не загружаются в сеть, браузер только даёт странице их прочитать. Запомнить папку он не умеет: её придётся выбирать при каждом открытии (в Chrome, Edge, Opera, Яндекс.Браузере папка запоминается).</p>
+    <p id="status" class="status" data-i18n="start.statusIdle">Выберите папку игры</p>
+    <p class="small copy" data-i18n-html="start.copy">Браузерная версия программы <a href="https://www.elite-games.ru/conference/viewtopic.php?t=65406&amp;highlight=builder" target="_blank" rel="noopener">X4 Builder</a> (elite-games.ru). Copyright © <a href="https://www.elite-games.ru/conference/profile.php?mode=viewprofile&amp;u=33188" target="_blank" rel="noopener">alexusvm</a>, 2018–2025.</p>
   </div>
 </section>
 
 <div id="app" hidden>
   <aside class="side">
-    <h3>Комплексы</h3>
+    <h3 data-i18n="side.complexes">Комплексы</h3>
     <ul id="cxList" class="list"></ul>
     <div class="btns">
-      <button data-act="newCx">Новый</button><button data-act="dupCx">Копия</button><button data-act="delCx" class="danger">Удалить</button>
+      <button data-act="newCx" data-i18n="side.new">Новый</button><button data-act="dupCx" data-i18n="side.dup">Копия</button><button data-act="delCx" class="danger" data-i18n="side.del">Удалить</button>
     </div>
     <div class="btns">
-      <button data-act="exportCx">Сохранить в файл</button><button data-act="importCx">Открыть файл</button>
-      <button data-act="exportAll">Все в файл</button>
-      <button data-act="importPlans" title="constructionplans.xml из папки профиля игры">Планы игрока (XML)</button>
-      <button data-act="planDir" title="Папка чертежей игры (…/X4/&lt;id&gt;/constructionplan): до перезагрузки страницы «достройка» берёт чертёж любой станции из неё сама (нужно, когда билдер открыт не через пульт и браузер не даёт доступа к папкам)">Папка чертежей</button>
-      <button data-act="baseOpen" title="План игры (XML из папки constructionplan) как основа текущей станции: его модули и соединители останутся на месте, новые пристыкуются к ним">Чертёж для достройки (XML)</button>
+      <button data-act="exportCx" data-i18n="side.saveFile">Сохранить в файл</button><button data-act="importCx" data-i18n="side.openFile">Открыть файл</button>
+      <button data-act="exportAll" data-i18n="side.exportAll">Все в файл</button>
+      <button data-act="importPlans" data-i18n="side.importPlans" data-i18n-title="side.importPlansTitle" title="constructionplans.xml из папки профиля игры">Планы игрока (XML)</button>
+      <button data-act="planDir" data-i18n="side.planDir" data-i18n-title="side.planDirTitle" title="Папка чертежей игры (…/X4/&lt;id&gt;/constructionplan): до перезагрузки страницы «достройка» берёт чертёж любой станции из неё сама (нужно, когда билдер открыт не через пульт и браузер не даёт доступа к папкам)">Папка чертежей</button>
+      <button data-act="baseOpen" data-i18n="side.baseOpen" data-i18n-title="side.baseOpenTitle" title="План игры (XML из папки constructionplan) как основа текущей станции: его модули и соединители останутся на месте, новые пристыкуются к ним">Чертёж для достройки (XML)</button>
     </div>
-    <h3>Планы игры</h3>
-    <input id="planQ" placeholder="Поиск плана">
+    <h3 data-i18n="side.gamePlans">Планы игры</h3>
+    <input id="planQ" data-i18n-placeholder="side.searchPlan" placeholder="Поиск плана">
     <ul id="plans" class="list plans"></ul>
   </aside>
   <main id="main"></main>
@@ -66,45 +70,46 @@
 <div id="toast" class="toast" hidden></div>
 
 <dialog id="layDlg" class="wide">
-  <h3>Раскладка станции</h3>
+  <h3 data-i18n="dlg.layoutTitle">Раскладка станции</h3>
   <div id="layBody"></div>
-  <div class="btns"><button id="laySave">Сохранить план для игры</button><button id="layClose">Закрыть</button></div>
+  <div class="btns"><button id="laySave" data-i18n="dlg.layoutSave">Сохранить план для игры</button><button id="layClose" data-i18n="dlg.close">Закрыть</button></div>
 </dialog>
 
 <dialog id="extDlg">
-  <h3>Расширения и DLC</h3>
+  <h3 data-i18n="dlg.extTitle">Расширения и DLC</h3>
   <ul class="list"></ul>
-  <div class="btns"><button id="extApply">Применить и перезагрузить</button><button id="extCancel">Отмена</button></div>
+  <div class="btns"><button id="extApply" data-i18n="dlg.extApply">Применить и перезагрузить</button><button id="extCancel" data-i18n="dlg.cancel">Отмена</button></div>
 </dialog>
 
 <dialog id="expDlg" class="wide">
-  <h3>Автодостройка станции</h3>
+  <h3 data-i18n="dlg.expTitle">Автодостройка станции</h3>
   <div id="expBody"></div>
   <div id="expResult"></div>
-  <div class="btns"><button id="expCalc">Рассчитать</button><button id="expApply" disabled>Применить</button><button id="expClose">Закрыть</button></div>
+  <div class="btns"><button id="expCalc" data-i18n="dlg.expCalc">Рассчитать</button><button id="expApply" disabled data-i18n="dlg.expApply">Применить</button><button id="expClose" data-i18n="dlg.close">Закрыть</button></div>
 </dialog>
 
-<script src="js/catfs.js?v=20261203141000"></script>
-<script src="js/xmldiff.js?v=20261127210702"></script>
-<script src="js/gamedata.js?v=20261203140200"></script>
-<script src="js/planner.js?v=20261203134800"></script>
-<script src="js/io.js?v=20261203140200"></script>
-<script src="js/expand.js?v=20261203134800"></script>
-<script src="js/wares.js?v=20261203134800"></script>
+<script src="js/i18n.js?v=20261203143500"></script>
+<script src="js/catfs.js?v=20261203143500"></script>
+<script src="js/xmldiff.js?v=20261203143500"></script>
+<script src="js/gamedata.js?v=20261203143500"></script>
+<script src="js/planner.js?v=20261203143500"></script>
+<script src="js/io.js?v=20261203143500"></script>
+<script src="js/expand.js?v=20261203143500"></script>
+<script src="js/wares.js?v=20261203143500"></script>
 <script src="js/mods_defaults.js?v=20261127210702"></script>
-<script src="js/mods.js?v=20261127210702"></script>
-<script src="js/terraform.js?v=20261127210702"></script>
-<script src="js/factions.js?v=20261127210702"></script>
-<script src="js/diplomacy.js?v=20261127210702"></script>
-<script src="js/ships.js?v=20261127210702"></script>
-<script src="js/military.js?v=20261127210702"></script>
-<script src="js/logistics.js?v=20261203134800"></script>
-<script src="js/shipbuild.js?v=20261203134800"></script>
-<script src="js/layout.js?v=20261203141000"></script>
+<script src="js/mods.js?v=20261203143500"></script>
+<script src="js/terraform.js?v=20261203143500"></script>
+<script src="js/factions.js?v=20261203143500"></script>
+<script src="js/diplomacy.js?v=20261203143500"></script>
+<script src="js/ships.js?v=20261203143500"></script>
+<script src="js/military.js?v=20261203143500"></script>
+<script src="js/logistics.js?v=20261203143500"></script>
+<script src="js/shipbuild.js?v=20261203143500"></script>
+<script src="js/layout.js?v=20261203143500"></script>
 <script src="js/viewer3d.js?v=20261203141000"></script>
-<script src="js/stationloadout.js?v=20261127210702"></script>
-<script src="js/savegame.js?v=20261127210702"></script>
-<script src="js/map.js?v=20261127210702"></script>
-<script src="js/ui.js?v=20261203141000"></script>
+<script src="js/stationloadout.js?v=20261203143500"></script>
+<script src="js/savegame.js?v=20261203143500"></script>
+<script src="js/map.js?v=20261203143500"></script>
+<script src="js/ui.js?v=20261203143500"></script>
 </body>
 </html>

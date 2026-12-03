@@ -632,7 +632,7 @@ const Layout = (() => {
     } else if (order.length) addPlaced(order[0], { p: [0, 0, 0], q: [0, 0, 0, 1], e: { yaw: 0, roll: 0 } }, G.get(order[0]), null);
     for (let k = base ? 0 : 1; k < order.length; k++) {
       const m = order[k], g = G.get(m), dock = isDock(m);
-      if (progress && k % 5 === 0) { progress(`Расстановка: ${k} из ${order.length}`); await new Promise(r => setTimeout(r, 0)); }
+      if (progress && k % 5 === 0) { progress(I18n.t('layout.progress', { k, n: order.length })); await new Promise(r => setTimeout(r, 0)); }
       remaining = order.length - k - 1;
       // the free snaps near the centre first; when they are all taken or blocked, every free snap
       let c = best(m, g, dock, true) || best(m, g, dock, true, true);

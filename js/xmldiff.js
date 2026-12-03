@@ -37,9 +37,9 @@ const XmlDiff = (() => {
       const sel = op.getAttribute('sel');
       if (!sel) continue;
       let targets;
-      try { targets = select(doc, sel); } catch (e) { bad++; log && log(`${src}: неверный sel ${sel}`); continue; }
+      try { targets = select(doc, sel); } catch (e) { bad++; log && log(I18n.t('xmldiff.badSel', { src, sel })); continue; }
       const silent = op.getAttribute('silent') === 'true' || op.getAttribute('silent') === '1';
-      if (!targets.length) { if (!silent) { bad++; log && log(`${src}: ${op.tagName} ${sel} - не найдено`); } continue; }
+      if (!targets.length) { if (!silent) { bad++; log && log(I18n.t('xmldiff.notFound', { src, tag: op.tagName, sel })); } continue; }
       try {
         for (const t of targets) {
           if (op.tagName === 'add') {

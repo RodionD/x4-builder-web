@@ -8,8 +8,9 @@
 'use strict';
 
 const Mods = (() => {
-  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const fmt = (v, d = 0) => (v == null || isNaN(v) ? '' : Number(v).toLocaleString('ru-RU', { minimumFractionDigits: d, maximumFractionDigits: d }));
+  const esc = I18n.esc;
+  const fmt = (v, d = 0) => I18n.fmt(v, d);
+  const T = (k, v) => I18n.t(k, v);
   const F = { q: '', group: '', sel: null };
   let mods = null, loading = null; // [{id(ware), group, effect, quality, min, max, bonus: {chance, max, effects: [{effect, min, max}]}, ext}]
 
@@ -72,25 +73,25 @@ const Mods = (() => {
     const main = range(m.group, m.effect, m.min, m.max);
     const p = w && w.productions[0];
     const recipe = p ? p.primary.map(r => `<tr><td><a href="#" data-goware="${esc(r.ware)}">${esc(Game.wareName(r.ware))}</a></td><td>${fmt(r.amount)}</td></tr>`).join('') : '';
-    const bonus = m.bonus ? `<h3>Дополнительные свойства</h3>
-      <p>Шанс ${fmt(m.bonus.chance * 100)}%, не больше ${fmt(m.bonus.max)} из списка:</p>
-      <table class="grid"><tbody>${m.bonus.effects.map(e => { const r = range(m.group, e.effect, e.min, e.max); return `<tr><td>${esc(effectName(m.group, e.effect))}</td><td class="${r.good ? 'pos' : 'neg'}">${esc(r.text)}</td>${e.weight != null ? `<td class="small">вес ${fmt(e.weight)}</td>` : '<td></td>'}</tr>`; }).join('')}</tbody></table>` : '';
+    const bonus = m.bonus ? `<h3>${T('m.bonusTitle')}</h3>
+      <p>${T('m.bonusDesc', { chance: fmt(m.bonus.chance * 100), max: fmt(m.bonus.max) })}</p>
+      <table class="grid"><tbody>${m.bonus.effects.map(e => { const r = range(m.group, e.effect, e.min, e.max); return `<tr><td>${esc(effectName(m.group, e.effect))}</td><td class="${r.good ? 'pos' : 'neg'}">${esc(r.text)}</td>${e.weight != null ? `<td class="small">${T('m.weight', { w: fmt(e.weight) })}</td>` : '<td></td>'}</tr>`; }).join('')}</tbody></table>` : '';
     const groupName = Game.text((MODS_DEFAULTS.find(g => g.id === m.group) || {}).name) || m.group;
     return `<h2>${esc(name)}</h2>
       <table class="grid facts"><tbody>
-        <tr><td>Идентификатор</td><td><code>${esc(m.id)}</code>${m.ext ? ` <span class="tag">${esc(m.ext)}</span>` : ''}</td></tr>
-        <tr><td>Тип</td><td>${esc(groupName)} · ${esc(QUALITY[m.quality] || m.quality)}</td></tr>
-        <tr><td>Основное свойство</td><td>${esc(effectName(m.group, m.effect))}: <b class="${main.good ? 'pos' : 'neg'}">${esc(main.text)}</b></td></tr>
-        ${w ? `<tr><td>Цена</td><td>${fmt(w.price.min)} / <b>${fmt(w.price.avg)}</b> / ${fmt(w.price.max)} Кр</td></tr>` : ''}
-        ${p && p.research.length ? `<tr><td>Исследование</td><td>${p.research.map(r => esc(Game.wareName(r))).join(', ')}</td></tr>` : ''}
+        <tr><td>${T('common.id')}</td><td><code>${esc(m.id)}</code>${m.ext ? ` <span class="tag">${esc(m.ext)}</span>` : ''}</td></tr>
+        <tr><td>${T('st.thType')}</td><td>${esc(groupName)} · ${esc(QUALITY[m.quality] || m.quality)}</td></tr>
+        <tr><td>${T('m.mainEff')}</td><td>${esc(effectName(m.group, m.effect))}: <b class="${main.good ? 'pos' : 'neg'}">${esc(main.text)}</b></td></tr>
+        ${w ? `<tr><td>${T('common.price')}</td><td>${fmt(w.price.min)} / <b>${fmt(w.price.avg)}</b> / ${fmt(w.price.max)} ${T('unit.cr')}</td></tr>` : ''}
+        ${p && p.research.length ? `<tr><td>${T('m.research')}</td><td>${p.research.map(r => esc(Game.wareName(r))).join(', ')}</td></tr>` : ''}
       </tbody></table>
       ${Game.text(effectDef(m.group, m.effect).description) ? `<p class="small desc">${esc(Game.text(effectDef(m.group, m.effect).description))}</p>` : ''}
       ${bonus}
-      ${recipe ? `<h3>Изготовление</h3><table class="grid"><thead><tr><th>Деталь</th><th>Кол-во</th></tr></thead><tbody>${recipe}</tbody></table>` : ''}`;
+      ${recipe ? `<h3>${T('m.craft')}</h3><table class="grid"><thead><tr><th>${T('m.part')}</th><th>${T('common.qty')}</th></tr></thead><tbody>${recipe}</tbody></table>` : ''}`;
   }
 
   async function render(root) {
-    if (!mods) { root.innerHTML = '<p class="hint">Загрузка модов…</p>'; await load(); if (!UI.active('mods')) return; }
+    if (!mods) { root.innerHTML = `<p class="hint">${T('m.loading')}</p>`; await load(); if (!UI.active('mods')) return; }
     const q = F.q.toLowerCase();
     const groups = MODS_DEFAULTS.slice().sort((a, b) => String(a.index).localeCompare(String(b.index)));
     const visible = m => {
@@ -114,7 +115,7 @@ const Mods = (() => {
         if (!list.length) continue;
         tree += `<tr class="sub"><td colspan="3">${esc(effectName(gid, eid))}</td></tr>`;
         tree += list.map(m => { const w = Game.D.wares.get(m.id); const r = range(m.group, m.effect, m.min, m.max);
-          return `<tr data-mod="${esc(m.id)}" class="${m.id === F.sel ? 'on' : ''}"><td class="nm">${esc(w ? Game.text(w.name) : m.id)}${m.bonus ? ' <small>+бонусы</small>' : ''}</td><td>${esc(QUALITY[m.quality] || m.quality)}</td><td class="${r.good ? 'pos' : 'neg'}">${esc(r.text)}</td></tr>`; }).join('');
+          return `<tr data-mod="${esc(m.id)}" class="${m.id === F.sel ? 'on' : ''}"><td class="nm">${esc(w ? Game.text(w.name) : m.id)}${m.bonus ? ` <small>${T('m.plusBonus')}</small>` : ''}</td><td>${esc(QUALITY[m.quality] || m.quality)}</td><td class="${r.good ? 'pos' : 'neg'}">${esc(r.text)}</td></tr>`; }).join('');
       }
     };
     const knownGroups = new Set(groups.map(g => g.id));
@@ -124,11 +125,11 @@ const Mods = (() => {
     root.innerHTML = `<div class="wares">
       <section class="wlist">
         <div class="filters">
-          <input id="mq" placeholder="Поиск мода или свойства" value="${esc(F.q)}">
-          <select id="mgroup"><option value="">Все типы</option>${groups.map(g => `<option value="${esc(g.id)}" ${g.id === F.group ? 'selected' : ''}>${esc(Game.text(g.name) || g.id)}</option>`).join('')}</select>
+          <input id="mq" placeholder="${esc(T('m.search'))}" value="${esc(F.q)}">
+          <select id="mgroup"><option value="">${T('common.allTypes')}</option>${groups.map(g => `<option value="${esc(g.id)}" ${g.id === F.group ? 'selected' : ''}>${esc(Game.text(g.name) || g.id)}</option>`).join('')}</select>
         </div>
-        <table class="grid wtab mtab"><tbody>${tree || '<tr><td class="hint">Ничего не найдено</td></tr>'}</tbody></table>
-        <p class="small">${shown.length} из ${mods.length}</p>
+        <table class="grid wtab mtab"><tbody>${tree || `<tr><td class="hint">${T('common.nothing')}</td></tr>`}</tbody></table>
+        <p class="small">${T('common.of', { shown: shown.length, total: mods.length })}</p>
       </section>
       <section class="wcard">${sel ? card(sel) : ''}</section></div>`;
   }

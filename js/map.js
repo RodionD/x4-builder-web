@@ -8,8 +8,9 @@
 'use strict';
 
 const GalaxyMap = (() => {
-  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const fmt = (v, d = 0) => (v == null || isNaN(v) ? '' : Number(v).toLocaleString('ru-RU', { minimumFractionDigits: d, maximumFractionDigits: d }));
+  const esc = I18n.esc;
+  const fmt = (v, d = 0) => I18n.fmt(v, d);
+  const L = (k, v) => I18n.t(k, v);
   // fog of war: with a savegame, sectors the player does not know are drawn blank (no name, owner, data)
   const F = { sel: null, view: null, color: 'owner', fog: true };
   let G = null; let loading = null;
@@ -46,7 +47,7 @@ const GalaxyMap = (() => {
     if (loading) return loading;
     loading = (async () => {
       const g = { clusters: [], defaults: new Map(), colors: new Map() };
-      progress('Галактика…');
+      progress(L('map.loadingGal'));
       const gal = await XmlDiff.loadPatched('maps/xu_ep2_universe/galaxy.xml');
       const md = await XmlDiff.loadPatched('libraries/mapdefaults.xml');
       if (md) for (const d of md.getElementsByTagName('dataset')) {
@@ -81,7 +82,7 @@ const GalaxyMap = (() => {
           if (sref) sectors.push({ macro: sref.toLowerCase(), off: pos(sc) });
         }
         g.clusters.push({ macro: ref.toLowerCase(), x: p.x, z: p.z, sectors });
-        if (++done % 20 === 0) progress(`Кластеры: ${done} из ${list.length}`);
+        if (++done % 20 === 0) progress(L('map.clusters', { done, total: list.length }));
       }
       // sector hexes: one sector fills the cluster; several share it, placed by their offsets
       for (const c of g.clusters) {
@@ -109,19 +110,19 @@ const GalaxyMap = (() => {
     const ships = sv ? sv.ships.filter(x => (x.sector || '').toLowerCase() === s.macro) : [];
     return `<h2>${esc(dname(s.macro))}</h2>
       <table class="grid facts"><tbody>
-        <tr><td>Макрос</td><td><code>${esc(s.macro)}</code></td></tr>
-        ${own ? `<tr><td>Владелец</td><td>${esc(Game.factionName(own.owner))}${own.contested ? ' <span class="warn">оспаривается</span>' : ''}</td></tr>` : ''}
-        ${d.sunlight != null ? `<tr><td>Солнце</td><td>${fmt(d.sunlight * 100)}% <button data-sun="${d.sunlight}">→ в текущую станцию</button></td></tr>` : ''}
-        ${d.economy != null ? `<tr><td>Экономика</td><td>${fmt(d.economy, 2)}</td></tr>` : ''}
-        ${d.security != null ? `<tr><td>Безопасность</td><td>${fmt(d.security, 2)}</td></tr>` : ''}
-        ${sv ? `<tr><td>Ваши станции</td><td>${stations.length ? stations.map(x => esc(x.code + ' ' + (x.name || ''))).join(', ') : '—'}</td></tr>
-          <tr><td>Ваши корабли</td><td>${ships.length}</td></tr>` : ''}
+        <tr><td>${L('map.macro')}</td><td><code>${esc(s.macro)}</code></td></tr>
+        ${own ? `<tr><td>${L('map.owner')}</td><td>${esc(Game.factionName(own.owner))}${own.contested ? ` <span class="warn">${L('map.contested')}</span>` : ''}</td></tr>` : ''}
+        ${d.sunlight != null ? `<tr><td>${L('map.sun')}</td><td>${fmt(d.sunlight * 100)}% <button data-sun="${d.sunlight}">${L('map.toStation')}</button></td></tr>` : ''}
+        ${d.economy != null ? `<tr><td>${L('map.economy')}</td><td>${fmt(d.economy, 2)}</td></tr>` : ''}
+        ${d.security != null ? `<tr><td>${L('map.security')}</td><td>${fmt(d.security, 2)}</td></tr>` : ''}
+        ${sv ? `<tr><td>${L('map.yourSt')}</td><td>${stations.length ? stations.map(x => esc(x.code + ' ' + (x.name || ''))).join(', ') : '—'}</td></tr>
+          <tr><td>${L('map.yourSh')}</td><td>${ships.length}</td></tr>` : ''}
       </tbody></table>
       ${Game.text(d.description) ? `<p class="small desc">${esc(Game.text(d.description))}</p>` : ''}`;
   }
 
   async function render(root) {
-    if (!G) { root.innerHTML = '<p class="hint" id="mapLoad">Загрузка карты…</p>'; await load(t => { const e = root.querySelector('#mapLoad'); if (e) e.textContent = t; }); if (!UI.active('map')) return; }
+    if (!G) { root.innerHTML = `<p class="hint" id="mapLoad">${L('map.loading')}</p>`; await load(t => { const e = root.querySelector('#mapLoad'); if (e) e.textContent = t; }); if (!UI.active('map')) return; }
     const sv = Savegame.result;
     const xs = G.clusters.map(c => c.x), zs = G.clusters.map(c => -c.z);
     const minX = (Math.min(...xs) - R * 1.2) / U, maxX = (Math.max(...xs) + R * 1.2) / U, minY = (Math.min(...zs) - R * 1.2) / U, maxY = (Math.max(...zs) + R * 1.2) / U;
@@ -143,18 +144,18 @@ const GalaxyMap = (() => {
       }
     }
     const v = F.view;
-    const legend = F.color === 'owner' ? (sv ? [...owners].sort((a, b) => Game.factionName(a[0]).localeCompare(Game.factionName(b[0]))).map(([o, c]) => `<span class="lg"><i style="background:${c}"></i>${esc(Game.factionName(o))}</span>`).join('') : '<span class="small">Владельцы секторов появятся после чтения сохранения (страница «Сохранение»).</span>')
-      : '<span class="small">Ярче — больше солнца</span>';
+    const legend = F.color === 'owner' ? (sv ? [...owners].sort((a, b) => Game.factionName(a[0]).localeCompare(Game.factionName(b[0]), I18n.locale())).map(([o, c]) => `<span class="lg"><i style="background:${c}"></i>${esc(Game.factionName(o))}</span>`).join('') : `<span class="small">${L('map.noSaveOwners')}</span>`)
+      : `<span class="small">${L('map.brighterSun')}</span>`;
     const sel = F.sel && !hidden(F.sel) && G.clusters.flatMap(c => c.sectors).find(s => s.macro === F.sel);
-    const fogNote = !sv ? '<p class="small warn">Сохранение не прочитано: показана вся карта. Чтобы скрыть неизвестные секторы, прочитайте сохранение на странице «Сохранение».</p>'
-      : `<p class="small">По сохранению: ${esc(Savegame.describe())}${F.fog ? '' : ' · <span class="warn">туман войны выключен</span>'}</p>`;
+    const fogNote = !sv ? `<p class="small warn">${L('map.fogWarn')}</p>`
+      : `<p class="small">${L('map.bySave', { desc: esc(Savegame.describe()), fogOff: F.fog ? '' : L('map.fogOff') })}</p>`;
     root.innerHTML = `<div class="filters">
-        <select id="mapColor"><option value="owner" ${F.color === 'owner' ? 'selected' : ''}>Цвет: владелец</option><option value="sun" ${F.color === 'sun' ? 'selected' : ''}>Цвет: солнце</option></select>
-        <label class="inl"><input type="checkbox" id="mapFog" ${F.fog ? 'checked' : ''}> туман войны</label>
-        <button data-mapreset>Вся карта</button><span class="small">Колесо — масштаб, перетаскивание — сдвиг, клик — сектор. Точка — ваша станция.</span></div>
+        <select id="mapColor"><option value="owner" ${F.color === 'owner' ? 'selected' : ''}>${L('map.colorOwner')}</option><option value="sun" ${F.color === 'sun' ? 'selected' : ''}>${L('map.colorSun')}</option></select>
+        <label class="inl"><input type="checkbox" id="mapFog" ${F.fog ? 'checked' : ''}> ${L('map.fogLabel')}</label>
+        <button data-mapreset>${L('map.reset')}</button><span class="small">${L('map.controls')}</span></div>
       ${fogNote}<div class="legend">${legend}</div>
       <div class="mapwrap"><svg id="galaxy" viewBox="${v.x} ${v.y} ${v.w} ${v.h}" preserveAspectRatio="xMidYMid meet">${cells}</svg>
-        <section class="mapinfo">${sel ? sectorInfo(sel) : '<p class="hint">Выберите сектор.</p>'}</section></div>`;
+        <section class="mapinfo">${sel ? sectorInfo(sel) : `<p class="hint">${L('map.pickSector')}</p>`}</section></div>`;
     bindPanZoom(root.querySelector('#galaxy'));
   }
 
