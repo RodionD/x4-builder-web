@@ -188,6 +188,11 @@ svg.lay .h, .lg i.h { fill: #5fd38a; background: #5fd38a; }
 svg.lay .s, .lg i.s { fill: #c49a3a; background: #c49a3a; }
 svg.lay .d, .lg i.d { fill: #ff7a6b; background: #ff7a6b; }
 svg.lay .c, .lg i.c { fill: #b18cff; background: #b18cff; }
+.laybar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; margin: 6px 0 8px; }
+.laytabs button.on { background: var(--accent2); border-color: var(--accent); color: #fff; }
+canvas.lay3d { width: 100%; height: 420px; display: block; background: #070b10; border: 1px solid var(--line); border-radius: 6px; cursor: grab; touch-action: none; user-select: none; }
+canvas.lay3d:active { cursor: grabbing; }
+#lay3dWrap p { margin: 4px 0 6px; }
 .lg i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 3px 0 8px; }
 
 /* logistics: one card per group of ships */

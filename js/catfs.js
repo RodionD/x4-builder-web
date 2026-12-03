@@ -13,9 +13,10 @@ const CatFS = (() => {
   let files = new Map();
   // virtual game file system: path (lower case, '/' separators, with extension) -> {file, offset, size, src}
   let entries = new Map();
+  let byBase = null;
   let extensions = [];
 
-  const norm = p => p.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+  const norm = p => p.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\/+/, '').toLowerCase();
 
   // the picked folder may be the game folder itself or its parent: find the prefix that holds 01.cat
   function setFiles(list) {
@@ -106,6 +107,7 @@ const CatFS = (() => {
   // mount everything; enabledIds: set of extension ids to use (null = as content.xml says); knownIds: previously seen ids
   async function mount(enabledIds, progress, knownIds) {
     entries = new Map();
+    byBase = null;
     const cats = [...files.keys()].filter(r => /^\d\d\.cat$/.test(r)).sort();
     for (const c of cats) {
       progress && progress(`Архив ${c}`);
@@ -131,6 +133,30 @@ const CatFS = (() => {
     const e = entries.get(norm(path));
     if (!e) return null;
     return new Uint8Array(await e.file.slice(e.offset, e.offset + e.size).arrayBuffer());
+  }
+
+  // Locate and read binary asset (with optional .gz and extension prefix fallback via lazy assets/ index).
+  async function findBytes(path, prefix = '') {
+    const p = norm(path);
+    const pref = prefix ? norm(prefix).replace(/\/?$/, '/') : '';
+    const check = k => entries.has(k) ? k : entries.has(k + '.gz') ? k + '.gz' : null;
+    let key = (pref && check(pref + p)) || check(p);
+    if (!key) {
+      if (!byBase) {
+        byBase = new Map();
+        for (const k of entries.keys()) {
+          const i = k.indexOf('assets/');
+          if (i >= 0) byBase.set(k.slice(i).replace(/\.gz$/, ''), k);
+        }
+      }
+      const suf = p.indexOf('assets/') >= 0 ? p.slice(p.indexOf('assets/')) : p;
+      key = byBase.get(suf) || null;
+    }
+    if (!key) return null;
+    const e = entries.get(key);
+    let blob = e.file.slice(e.offset, e.offset + e.size);
+    if (key.endsWith('.gz')) blob = await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).blob();
+    return new Uint8Array(await blob.arrayBuffer());
   }
 
   async function read(path) {
@@ -167,7 +193,7 @@ const CatFS = (() => {
   }
 
   return {
-    setFiles, mount, has, read, readBytes, layers, list, norm,
+    setFiles, mount, has, read, readBytes, findBytes, layers, list, norm,
     get extensions() { return extensions; },
     get size() { return entries.size; },
     get pickedCount() { return files.size; },

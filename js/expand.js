@@ -19,7 +19,7 @@ const Expand = (() => {
     const byCap = new Map();
     for (const m of Game.D.modules.values()) {
       // plain habitation modules: not landmarks (unique spires and the like)
-      if (m.class !== 'habitation' || m.habRace !== race || !m.habCapacity || /landmark/.test(m.macro)) continue;
+      if (m.class !== 'habitation' || m.habRace !== race || !m.habCapacity || m.noblueprint || /landmark/.test(m.macro)) continue;
       if (!byCap.has(m.habCapacity) || (byCap.get(m.habCapacity).ext && !m.ext)) byCap.set(m.habCapacity, m);
     }
     // only the largest (size L): the count is rounded up to whole L modules (the player, 2026-11-16: "не подбирать
@@ -31,7 +31,7 @@ const Expand = (() => {
     for (const m of Game.D.modules.values()) {
       if (m.class !== 'storage' || !m.cargoTags || !m.cargoTags.split(/\s+/).includes(transport)) continue;
       if (race && m.makerrace !== race) continue;
-      if (/landmark|tradestation/.test(m.macro)) continue; // plain storages, not those of trading stations
+      if (m.noblueprint || /landmark|tradestation/.test(m.macro)) continue; // plain storages, not those of trading stations
       if (!byCap.has(m.cargoMax)) byCap.set(m.cargoMax, m);
     }
     return [...byCap.values()].sort((a, b) => a.cargoMax - b.cargoMax).slice(-1); // only the largest (L), as habitations
@@ -50,10 +50,10 @@ const Expand = (() => {
   // the race of a module: its makerrace, else the race part of the macro name (dock macros have no makerrace)
   const PREFIX = { arg: 'argon', tel: 'teladi', par: 'paranid', spl: 'split', ter: 'terran', atf: 'terran', bor: 'boron', xen: 'xenon', kha: 'khaak', pir: 'pirate' };
   const raceOf = m => m.makerrace || PREFIX[(m.macro.match(/^[a-z]+_([a-z]{3})_/) || [])[1]] || null;
-  // docks and piers of a race (or any), with their landing pads (gamedata moduleParts)
+  // docks and piers of a race (or any), with their trade landing pads (gamedata moduleParts)
   function dockModules(race, kind) {
-    return [...Game.D.modules.values()].filter(m => (kind === 'pier' ? m.class === 'pier' : m.class === 'dockarea') && m.parts && !/landmark|tradestation|_hq_/.test(m.macro)
-      && (!race || raceOf(m) === race) && (kind === 'pier' ? (m.parts.docks.dock_l || m.parts.docks.dock_xl) : m.parts.docks.dock_m))
+    return [...Game.D.modules.values()].filter(m => (kind === 'pier' ? m.class === 'pier' : m.class === 'dockarea') && m.parts && !m.noblueprint && !/landmark|tradestation|_hq_/.test(m.macro)
+      && (!race || raceOf(m) === race) && m.parts.tradeDocks && (kind === 'pier' ? m.parts.tradeDocks.l : m.parts.tradeDocks.m))
       .sort((a, b) => a.price.avg - b.price.avg);
   }
   function dockRaces() {
@@ -65,7 +65,7 @@ const Expand = (() => {
   function factory(wareId, method) {
     let best = null;
     for (const m of Game.D.modules.values()) {
-      if (!m.isProduction) continue;
+      if (!m.isProduction || m.noblueprint) continue;
       // the production the module really uses (a queue method the ware does not have falls back to default, as the game)
       const q = m.queue.find(x => { if (x.ware !== wareId) return false; const p = Game.production(x.ware, x.method); return p && p.method === (method || 'default'); });
       if (!q) continue;
@@ -114,13 +114,17 @@ const Expand = (() => {
     const r = Planner.calcStation(st, 3600);
     const res = new Map();
     const firstRace = r.races[0] ? r.races[0].race : 'argon';
+    const habRace = prev ? prev.habRace : firstRace;
+    const prevHabRace = prev && prev._habRace ? prev._habRace : null;
+    const defMethod = (id, race, ms) => { const rm = raceMethodId(id, race); return rm && ms.includes(rm) ? rm : (ms.includes('default') ? 'default' : ms[0]); };
     const keep = (id, ref) => {
       const w = Game.D.wares.get(id);
       if (!w || res.has(id) || !methods(id).length) return;
       const p = prev && prev.resources.get(id);
       const ms = methods(id);
-      const def = ms.includes(Game.D.wares.get(id) && raceMethodId(id, firstRace)) ? raceMethodId(id, firstRace) : (ms.includes('default') ? 'default' : ms[0]);
-      res.set(id, { id, ref, enabled: p ? p.enabled : true, method: p && ms.includes(p.method) ? p.method : def, methods: ms });
+      const def = defMethod(id, habRace, ms);
+      const keepPrev = p && ms.includes(p.method) && (!prevHabRace || prevHabRace === habRace || p.method !== defMethod(id, prevHabRace, ms));
+      res.set(id, { id, ref, enabled: p ? p.enabled : true, method: keepPrev ? p.method : def, methods: ms });
       const prod = Game.production(id, res.get(id).method);
       if (prod) for (const x of prod.primary) keep(x.ware, ref);
     };
@@ -141,12 +145,11 @@ const Expand = (() => {
         let value = 0;
         for (const [id, a] of Object.entries(st.shipDemand.wares)) { const x = Game.D.wares.get(id); if (x) value += a * x.price.avg; }
         const work = p.effects.find(e => e.type === 'work');
-        const out = Math.trunc(p.amount * (1 + (work ? work.product : 0))) * (3600 / p.time);
+        const out = Math.trunc(Math.round(p.amount * (1 + (work ? work.product : 0)) * 1e9) / 1e9) * (3600 / p.time);
         if (value > 0 && out > 0) { alloy.full = Math.ceil(value / (w.price.avg * out)); alloy.value = value; }
       }
     }
     // the food of the chosen race only (ExpandingResources: the workforce method's wares)
-    const habRace = prev ? prev.habRace : firstRace;
     const food = Game.raceMethod('workunit_busy', habRace);
     if (food) for (const x of food.primary) keep(x.ware, 'workforce');
     const transports = new Set([...storageDemand(r, storeHours(st)).keys()]);
@@ -159,7 +162,7 @@ const Expand = (() => {
       // build modules for the ordered ships (shipbuild.js), then their resources by the chains below
       shipMods: typeof ShipBuild !== 'undefined' && (st.shipOrders || []).length ? { on: prev && prev.shipMods ? prev.shipMods.on : true, list: ShipBuild.missingModules(st) } : null,
       workforce: prev ? prev.workforce : true,
-      habRace,
+      habRace, _habRace: habRace,
       resourcesOn: prev ? prev.resourcesOn : true,
       primaryReserve: prev && prev.primaryReserve != null ? prev.primaryReserve : primaryReserve(st),
       resources: res,
@@ -213,7 +216,7 @@ const Expand = (() => {
     if (opt.shipMods && opt.shipMods.on) for (const [mac, n] of ShipBuild.missingModules(work)) { const m = Game.D.modules.get(mac); if (m) add(m, n); }
     // Kha'ak alloy: at least opt.alloy.n recycling modules (the ones already there count)
     if (opt.alloy && opt.alloy.on) {
-      const have = (work.modules.find(x => x.macro === opt.alloy.macro) || { count: 0 }).count;
+      const have = work.modules.reduce((s, x) => s + (x.enabled !== false && x.macro === opt.alloy.macro ? x.count || 0 : 0), 0);
       const m = Game.D.modules.get(opt.alloy.macro);
       if (m && opt.alloy.n > have) add(m, opt.alloy.n - have);
     }
@@ -225,20 +228,22 @@ const Expand = (() => {
       if (iter === 1 && opt.workforce) changed = doHabs() || changed;
       if (opt.resourcesOn) {
         refreshLoadout();
-        const r = Planner.calcStation(work, 3600);
+        // recompute lazily inside the loop so dual-output queues (scrap recyclers) do not double-allocate
+        let r = null;
         for (const res of opt.resources.values()) {
           if (!res.enabled) continue;
+          if (!r) r = Planner.calcStation(work, 3600);
           const b = r.balance.get(res.id);
           if (!b || b.net >= 0) continue;
           const m = factory(res.id, res.method);
           const p = Game.production(res.id, res.method);
           if (!m || !p || !p.time) continue;
-          // the output of one module as Planner.calcStation: efficiency = hull * (1 + work effect) (* sunlight for wares
-          // with a sunlight effect), product = trunc(amount * efficiency) * cycles * queue amount; the work effect in
-          // full when the workforce is planned (workers = the need)
+          // the output of one module as Planner.calcStation: efficiency = hull * (1 + work effect * workforce) (* sunlight for wares
+          // with a sunlight effect), product = trunc(amount * efficiency) * cycles * queue amount
           const hull = (work.hull == null ? 100 : work.hull) / 100, sun = (work.sunlight == null ? 100 : work.sunlight) / 100;
+          const wfEff = opt.workforce ? 1 : r.effect;
           let eff = hull;
-          if (opt.workforce) for (const e of p.effects) if (e.type === 'work') eff = hull * (1 + e.product);
+          for (const e of p.effects) if (e.type === 'work') eff = hull * (1 + Math.round(e.product * Math.round(wfEff * 1e6) / 1e6 * 1e6) / 1e6);
           if (p.effects.some(e => e.type === 'sunlight')) eff *= sun;
           // cycles as Planner: the module makes its queue's wares one after another, so the hour is divided by the sum of
           // the queue's production times (not by this ware's alone), and the queue item's amount wins over the method's
@@ -246,17 +251,18 @@ const Expand = (() => {
           const sumTime = prods.reduce((s, x) => s + x.p.time, 0) || p.time;
           const own = prods.find(x => x.q.ware === res.id);
           const amount = own && own.q.amount != null ? own.q.amount : p.amount;
-          const out = Math.trunc(amount * eff) * (3600 / sumTime) * (m.queueAmount || 1);
+          const out = Math.trunc(Math.round(amount * eff * 1e9) / 1e9) * (3600 / sumTime) * (m.queueAmount || 1);
           if (out <= 0) {
             const note = `«${Game.wareName(res.id)}»: ${Game.moduleName(m.macro)} ничего не производит (солнце ${fmtPct(sun)}%, корпус ${fmtPct(hull)}%), модули не добавлены`;
             if (!notes.includes(note)) notes.push(note);
             continue;
           }
-          // primary refiners (ores, gas, ice, scrap) need headroom against incomplete workforce and supply lulls
+          // primary refiners (ores, gas, ice, scrap) need headroom against total consumption
           const pri = isPrimaryWare(res.id, m);
-          const targetDeficit = pri && priReservePct > 0 ? -b.net * (1 + priReservePct / 100) : -b.net;
+          const targetDeficit = pri && priReservePct > 0 ? -b.net + (b.consumed || 0) * priReservePct / 100 : -b.net;
           if (pri && priReservePct > 0) usedPriReserve = true;
-          add(m, Math.max(1, Math.ceil(targetDeficit / out)));
+          add(m, Math.max(1, Math.ceil(Math.round(targetDeficit / out * 1e9) / 1e9)));
+          r = null;
           changed = true;
         }
       }
@@ -285,8 +291,8 @@ const Expand = (() => {
       for (const [mac, n] of [...added]) {
         const m = Game.D.modules.get(mac);
         if (!m || m.class !== cls) continue;
-        const sm = work.modules.find(x => x.macro === mac);
-        sm.count -= n; if (sm.count <= 0) work.modules.splice(work.modules.indexOf(sm), 1);
+        const sm = work.modules.find(x => x.macro === mac && x.enabled !== false);
+        if (sm) { sm.count -= n; if (sm.count <= 0) work.modules.splice(work.modules.indexOf(sm), 1); }
         added.delete(mac);
       }
     };
@@ -317,31 +323,34 @@ const Expand = (() => {
     // trip times) - an M ship needs an M pad (S pads are not counted), an L ship an L/XL place - plus DOCK_RESERVE M pads and PIER_RESERVE L/XL
     // places for traders that come to buy and sell; at least one of each. Without the ship data loaded: one of each.
     const DOCK_RESERVE = 2, PIER_RESERVE = 1;
-    const pads = () => { const r = Planner.calcStation(work, 3600); return r.parts.docks; };
+    const pads = () => { const r = Planner.calcStation(work, 3600); return r.parts.tradeDocks || { m: 0, l: 0 }; };
     let needM = 0, needL = 0;
     if (typeof Logistics !== 'undefined' && typeof Ships !== 'undefined' && Ships.api.loaded) {
       for (const x of Logistics.compute(work)) {
         if (!x.ship || !x.n) continue;
         if (x.ship.class === 'ship_m' || x.ship.class === 'ship_s') needM += x.n; else needL += x.n;
       }
-    } else notes.push('Данные кораблей не загружены: доки и причалы по одному (откройте блок «Грузовики, шахтёры и буксиры»)');
-    needM = Math.max(1, needM + DOCK_RESERVE);
-    needL = Math.max(1, needL + PIER_RESERVE);
+      needM = Math.max(1, needM + DOCK_RESERVE);
+      needL = Math.max(1, needL + PIER_RESERVE);
+    } else {
+      needM = 1; needL = 1;
+      notes.push('Данные кораблей не загружены: доки и причалы по одному (откройте блок «Грузовики, шахтёры и буксиры»)');
+    }
     const fill = (kind, have, need, msg) => {
       let list = dockModules(opt.dockRace, kind).length ? dockModules(opt.dockRace, kind) : dockModules(null, kind);
       // docks: the most M pads first (a 1M6S dock is mostly S pads - trade does not come in S ships), then the cheapest
-      if (kind === 'dock') list = list.slice().sort((a, b) => (b.parts.docks.dock_m || 0) - (a.parts.docks.dock_m || 0) || a.price.avg - b.price.avg);
+      if (kind === 'dock') list = list.slice().sort((a, b) => (b.parts.tradeDocks.m || 0) - (a.parts.tradeDocks.m || 0) || a.price.avg - b.price.avg);
       if (!list[0]) { notes.push(msg); return; }
       let guard = 0;
       while (have() < need && guard++ < 100) add(list[0]);
     };
     if (opt.dockOn) {
-      fill('dock', () => (pads().dock_m || 0), needM, 'Не найден док с местами M');
-      notes.push(`Доки: мест M нужно ${needM} (кораблей M станции ${needM - DOCK_RESERVE > 0 ? needM - DOCK_RESERVE : 0} + запас ${DOCK_RESERVE})`);
+      fill('dock', () => pads().m || 0, needM, 'Не найден док с местами M');
+      notes.push(`Доки: мест M нужно ${needM}` + (Ships.api.loaded ? ` (кораблей M станции ${Math.max(0, needM - DOCK_RESERVE)} + запас ${DOCK_RESERVE})` : ''));
     }
     if (opt.pierOn) {
-      fill('pier', () => { const d = pads(); return (d.dock_l || 0) + (d.dock_xl || 0); }, needL, 'Не найден причал для L/XL');
-      notes.push(`Причалы: мест L/XL нужно ${needL} (кораблей L станции ${needL - PIER_RESERVE > 0 ? needL - PIER_RESERVE : 0} + запас ${PIER_RESERVE})`);
+      fill('pier', () => pads().l || 0, needL, 'Не найден причал для L/XL');
+      notes.push(`Причалы: мест L/XL нужно ${needL}` + (Ships.api.loaded ? ` (кораблей L станции ${Math.max(0, needL - PIER_RESERVE)} + запас ${PIER_RESERVE})` : ''));
     }
     if (usedPriReserve) notes.push(`Первичные переработчики (руда, газ, лёд, лом): рассчитаны с запасом +${priReservePct}%`);
     refreshLoadout();

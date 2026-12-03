@@ -24,31 +24,32 @@ const Layout = (() => {
   const qrot = (q, v) => { const r = qmul(qmul(q, [v[0], v[1], v[2], 0]), qinv(q)); return [r[0], r[1], r[2]]; };
   const qaxis = (ax, deg) => { const h = deg * Math.PI / 360, s = Math.sin(h); return [ax[0] * s, ax[1] * s, ax[2] * s, Math.cos(h)]; };
   const qnorm = q => { const n = Math.hypot(...q) || 1; return q.map(x => x / n); };
-  // the orientations a module may take: yaw and roll in 90 degree steps, no pitch (the station editor's own plans
-  // never hold a pitch: 89 connections of the player, yaw and roll only; modules with a pitch were not joined)
-  const ORIENTS = [];
-  for (const yaw of [0, 90, 180, -90]) for (const roll of [0, 90, 180, -90]) {
-    const q = qmul(qaxis([0, 1, 0], yaw), qaxis([0, 0, 1], -roll));
-    if (!ORIENTS.some(o => Math.abs(o.q[0] * q[0] + o.q[1] * q[1] + o.q[2] * q[2] + o.q[3] * q[3]) > 0.9999)) ORIENTS.push({ q, yaw, roll });
-  }
-  // R = Ry(yaw) Rx(pitch) Rz(c), roll = -c (the game's convention, see above). The sign of pitch is not confirmed by
-  // the player's plans (none has a pitch): pitchSign = -1 writes it the other way (switch in the layout dialog).
-  let pitchSign = 1;
-  try { pitchSign = Number(localStorage.getItem('x4builderweb.pitchSign')) === -1 ? -1 : 1; } catch (e) { /* private mode */ }
+  const TWISTS = [0, 180, 90, -90];
+  // R = Ry(yaw) Rx(pitch) Rz(c), roll = -c. Game construction plans invert pitch (pitchSign = -1, verified on
+  // libraries/constructionplans.xml); +1 can be forced via localStorage for debugging.
+  let pitchSign = -1;
+  try { pitchSign = Number(localStorage.getItem('x4builderweb.pitchSign')) === 1 ? 1 : -1; } catch (e) { /* private mode */ }
   function setPitchSign(v) { pitchSign = v < 0 ? -1 : 1; try { localStorage.setItem('x4builderweb.pitchSign', String(pitchSign)); } catch (e) { /* */ } }
   const compose = (yaw, pitch, roll) => qmul(qmul(qaxis([0, 1, 0], yaw), qaxis([1, 0, 0], pitch)), qaxis([0, 0, 1], -roll));
-  const same = (a, b) => Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]) > 0.99999;
+  // Child orientation that mates child snap sq with parent snap Q (facing opposite) and rolls twist degrees around it.
+  const alignSnap = (Q, sq, deg) => qnorm(qmul(qmul(Q, qmul([0, 1, 0, 0], qaxis([0, 0, 1], deg))), qinv(sq)));
   function euler(q) {
     q = qnorm(q);
     const [x, y, z, w] = q;
-    const m02 = 2 * (x * z + w * y), m12 = 2 * (y * z - w * x), m22 = 1 - 2 * (x * x + y * y), m10 = 2 * (x * y + w * z), m11 = 1 - 2 * (x * x + z * z);
+    const m00 = 1 - 2 * (y * y + z * z), m02 = 2 * (x * z + w * y);
+    const m10 = 2 * (x * y + w * z), m11 = 1 - 2 * (x * x + z * z), m12 = 2 * (y * z - w * x);
+    const m20 = 2 * (x * z - w * y), m22 = 1 - 2 * (x * x + y * y);
     const deg = r => r * 180 / Math.PI;
     let pitch = deg(Math.asin(Math.max(-1, Math.min(1, -m12))));
-    let yaw = deg(Math.atan2(m02, m22)), roll = -deg(Math.atan2(m10, m11));
-    // straight up or down (pitch +-90): yaw and roll turn about the same axis - keep it all in roll, yaw 0
+    let yaw, roll;
+    // straight up or down (pitch +-90): recover roll directly from m00 / m20 since m10, m11, m02, m22 vanish
     if (Math.abs(Math.abs(pitch) - 90) < 0.01) {
       pitch = Math.sign(pitch) * 90;
-      for (const r of [roll + yaw, roll - yaw]) if (same(compose(0, pitch, r), q)) { yaw = 0; roll = r; break; }
+      yaw = 0;
+      roll = -deg(Math.atan2(m20, m00)) * Math.sign(pitch);
+    } else {
+      yaw = deg(Math.atan2(m02, m22));
+      roll = -deg(Math.atan2(m10, m11));
     }
     const n = v => { v = ((v + 180) % 360 + 360) % 360 - 180; return Math.round(v * 1000) / 1000 || 0; };
     return { yaw: n(yaw), pitch: n(pitch) * pitchSign || 0, roll: n(roll) };
@@ -57,46 +58,89 @@ const Layout = (() => {
   // ---------- module geometry (snaps and box), cached ----------
   const geo = new Map();
   // forget the geometry (Game.loadAll: other extensions or another game folder)
-  const reset = () => geo.clear();
+  const reset = () => {
+    geo.clear();
+    if (typeof Viewer3D !== 'undefined' && Viewer3D.reset) Viewer3D.reset();
+  };
   async function readXml(path) {
     if (!path) return null;
     try { return await XmlDiff.loadPatched(path.replace(/\\/g, '/') + '.xml'); } catch (e) { return null; }
   }
-  function geometry(macro) {
+  function geometry(macro, depth = 0) {
+    if (depth > 2) return Promise.resolve(null);
     if (!geo.has(macro)) geo.set(macro, (async () => {
       const md = await readXml(Game.D.macros.get(macro.toLowerCase()));
       const mac = md && [...md.getElementsByTagName('macro')].find(m => (m.getAttribute('name') || '').toLowerCase() === macro.toLowerCase());
       const comp = mac && mac.getElementsByTagName('component')[0];
-      const cd = comp && await readXml(Game.D.components.get((comp.getAttribute('ref') || '').toLowerCase()));
+      const compPath = comp ? (Game.D.components.get((comp.getAttribute('ref') || '').toLowerCase()) || '') : '';
+      const cd = comp && await readXml(compPath);
       const root = cd && cd.getElementsByTagName('component')[0];
       if (!root) return null;
-      const snaps = [];
+      const snaps = [], exclusions = [], connOffsets = new Map(), parts3d = [];
+      const kid = (el, tag) => el && [...el.children].find(x => x.tagName === tag);
+      const num = (el, ax) => ax.map(a => Number(el.getAttribute(a)) || 0);
+      const srcEl = kid(root, 'source');
+      const geomPath = srcEl ? (srcEl.getAttribute('geometry') || '').replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\/+/, '').toLowerCase() : '';
+      const extPref = (compPath.replace(/\\/g, '/').match(/^(extensions\/[^/]+\/)/i) || [])[1] || '';
       for (const c of root.getElementsByTagName('connection')) {
-        if (!/\bsnap\b/.test(c.getAttribute('tags') || '')) continue;
-        const o = [...c.children].find(x => x.tagName === 'offset');
-        const p = o && [...o.children].find(x => x.tagName === 'position'), q = o && [...o.children].find(x => x.tagName === 'quaternion');
-        snaps.push({ name: (c.getAttribute('name') || '').toLowerCase(), p: p ? ['x', 'y', 'z'].map(a => Number(p.getAttribute(a)) || 0) : [0, 0, 0],
-          q: q ? qnorm(['qx', 'qy', 'qz', 'qw'].map(a => Number(q.getAttribute(a)) || 0)) : [0, 0, 0, 1] });
+        const rawTags = c.getAttribute('tags') || '';
+        const o = kid(c, 'offset'), op = kid(o, 'position'), oq = kid(o, 'quaternion');
+        const p = op ? num(op, ['x', 'y', 'z']) : [0, 0, 0];
+        const q = oq ? qnorm(num(oq, ['qx', 'qy', 'qz', 'qw'])) : [0, 0, 0, 1];
+        const cname = (c.getAttribute('name') || '').toLowerCase();
+        if (cname) connOffsets.set(cname, { p, q });
+        if (/\bsnap\b/.test(rawTags)) {
+          snaps.push({ name: cname, p, q, venture: /\bventure\b/.test(rawTags) });
+        } else if (/\bexclusionzone\b/.test(rawTags)) {
+          exclusions.push({ p, d: qrot(q, [0, 0, 1]), xl: /\bship_(l|xl)\b/.test(rawTags) });
+        }
       }
-      // the box: the union of the collision parts (connections tagged "part" without "nocollision": the hull, not
-      // the lights, fog and effects), each <size> (max = half extents, center) at its connection's offset; the first
-      // <size> of the file is often a layer's region, far from the model (water: a 1.3 km cube around the wrong point)
+      // the box: the union of collision parts plus explicit pier/dock bounding_box envelopes (tagged nocollision geometryinvisible)
       let box = null;
       {
         const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-        const kid = (el, tag) => el && [...el.children].find(x => x.tagName === tag);
-        const num = (el, ax) => ax.map(a => Number(el.getAttribute(a)) || 0);
         for (const c of root.getElementsByTagName('connection')) {
           const tg = ' ' + (c.getAttribute('tags') || '') + ' ';
-          if (!/ part /.test(tg) || / nocollision /.test(tg)) continue;
-          const o = kid(c, 'offset'), op = kid(o, 'position'), oq = kid(o, 'quaternion');
-          const T = { p: op ? num(op, ['x', 'y', 'z']) : [0, 0, 0], q: oq ? qnorm(num(oq, ['qx', 'qy', 'qz', 'qw'])) : [0, 0, 0, 1] };
+          if (!/ part /.test(tg)) continue;
+          const invis = / nocollision /.test(tg);
+          const T = connOffsets.get((c.getAttribute('name') || '').toLowerCase()) || { p: [0, 0, 0], q: [0, 0, 0, 1] };
           const parts = kid(c, 'parts');
+          const iklink = / iklink /.test(tg);
           for (const part of parts ? parts.children : []) {
+            const pname = part.getAttribute('name') || '';
+            const isBBox = /^(bounding_box|geometryinvisible|nocollision_bbox_extender)$/i.test(pname);
             const sz = kid(part, 'size'), mx = kid(sz, 'max'), ce = kid(sz, 'center');
-            if (!mx) continue;
-            const b = worldBox({ h: num(mx, ['x', 'y', 'z']).map(Math.abs), c: ce ? num(ce, ['x', 'y', 'z']) : [0, 0, 0] }, T);
+            const pbox = mx ? { h: num(mx, ['x', 'y', 'z']).map(Math.abs), c: ce ? num(ce, ['x', 'y', 'z']) : [0, 0, 0] } : null;
+            // Collect visual architectural parts for simplified and full .xmf 3D rendering (skip lights, fx, iklinks, invisible boxes)
+            if (!iklink && !isBBox && (!/^(fx_|anim_)/i.test(pname) || /^anim_cross$/i.test(pname)) && (!invis || /^(part_|detail_|anim_cross$)/i.test(pname)) && !/_fx_|_wreck/i.test(pname)) {
+              parts3d.push({ name: pname, geom: geomPath, ext: extPref, T, box: pbox, coll: !invis });
+            }
+            if (invis && (!/ geometryinvisible /.test(tg) || !isBBox)) continue;
+            if (!pbox) continue;
+            const b = worldBox(pbox, T);
             for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], b.lo[i]); hi[i] = Math.max(hi[i], b.hi[i]); }
+          }
+        }
+        // composite modules (e.g. landmarks_par_storage_01_macro) store hull parts inside child macro connections
+        const hasOwnBox = lo[0] < hi[0];
+        if (!hasOwnBox || !parts3d.length) {
+          const mconns = kid(mac, 'connections');
+          for (const c of mconns ? mconns.children : []) {
+            const mr = kid(c, 'macro'), cref = mr && mr.getAttribute('ref');
+            if (!cref || /dock|shipstorage|room|buildprocessor|laser|turret|shield/i.test(cref)) continue;
+            const cg = await geometry(cref, depth + 1);
+            if (!cg) continue;
+            const T = connOffsets.get((c.getAttribute('ref') || '').toLowerCase()) || { p: [0, 0, 0], q: [0, 0, 0, 1] };
+            if (!hasOwnBox && cg.box) {
+              const b = worldBox(cg.box, T);
+              for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], b.lo[i]); hi[i] = Math.max(hi[i], b.hi[i]); }
+            }
+            if (!parts3d.length && cg.parts && cg.parts.length) {
+              for (const cp of cg.parts) parts3d.push({
+                name: cp.name, geom: cp.geom, ext: cp.ext, box: cp.box, coll: cp.coll,
+                T: { p: T.p.map((v, i) => v + qrot(T.q, cp.T.p)[i]), q: qmul(T.q, cp.T.q) },
+              });
+            }
           }
         }
         if (lo[0] < hi[0]) box = { h: [0, 1, 2].map(i => (hi[i] - lo[i]) / 2), c: [0, 1, 2].map(i => (hi[i] + lo[i]) / 2) };
@@ -107,7 +151,7 @@ const Layout = (() => {
         if (mx) box = { h: ['x', 'y', 'z'].map(a => Math.abs(Number(mx.getAttribute(a)) || 0)), c: ce ? ['x', 'y', 'z'].map(a => Number(ce.getAttribute(a)) || 0) : [0, 0, 0] };
       }
       if (!box) { const r = Math.max(100, ...snaps.map(s => Math.hypot(...s.p))); box = { h: [r, r, r], c: [0, 0, 0] }; }
-      return { snaps, box };
+      return { snaps, box, exclusions, parts: parts3d };
     })());
     return geo.get(macro);
   }
@@ -130,8 +174,17 @@ const Layout = (() => {
   };
 
   // ---------- connectors ----------
+  const isConnMacro = m => typeof Game.isConnector === 'function' ? Game.isConnector(m) : /^struct_/i.test(m || '');
   const PREFIX = { arg: 'argon', tel: 'teladi', par: 'paranid', spl: 'split', ter: 'terran', atf: 'terran', bor: 'boron', pir: 'pirate' };
   const raceOf = macro => { const m = Game.D.modules.get(macro); return (m && m.makerrace) || PREFIX[(macro.match(/^[a-z]+_([a-z]{3})_/) || [])[1]] || null; };
+  // venture bridge connectors: ventureplatform_*_cross_* bridges standard "snap" <-> "snap venture"; struct_gen_venturercross_* branches venture snaps
+  function ventureCrossNames() {
+    const out = [];
+    for (const n of Game.D.macros.keys()) {
+      if ((/^ventureplatform_[a-z]+_cross_\d+_macro$/.test(n) || /^struct_gen_venturercross_\d+_macro$/.test(n)) && Game.D.wareByComponent.has(n)) out.push(n);
+    }
+    return out.sort();
+  }
   // cross connectors (six snaps) that are sold, by race: {race: [macro...]}
   function crosses() {
     const out = {};
@@ -199,13 +252,13 @@ const Layout = (() => {
     // stay as they are (place, turn, joints, turrets); only the modules the station has on top of them are placed,
     // joined to the base's free snaps (the player, 2026-11-19: add modules to an existing plan without changing it)
     const base = st.base && st.base.entries && st.base.entries.length && st.layoutMode !== 'scratch' ? st.base.entries : null;
-    if (base) for (const e of base) { if (/^struct_/.test(e.macro)) continue; const k = list.indexOf(e.macro); if (k >= 0) list.splice(k, 1); }
+    if (base) for (const e of base) { if (isConnMacro(e.macro)) continue; const k = list.findIndex(x => x.toLowerCase() === e.macro.toLowerCase()); if (k >= 0) list.splice(k, 1); }
     const G = new Map();
     for (const m of new Set(list.concat(base ? base.map(e => e.macro) : []))) G.set(m, await geometry(m));
-    const isDock = m => { const x = Game.D.modules.get(m); return x && (x.class === 'dockarea' || x.class === 'pier'); };
+    const isDock = m => { const x = Game.D.modules.get(m); return x && (x.class === 'dockarea' || x.class === 'pier' || x.class === 'buildmodule'); };
     const vol = m => { const g = G.get(m); return g ? g.box.h[0] * g.box.h[1] * g.box.h[2] : 0; };
     // modules with two or more snaps first (the trunk), the ones with a single snap (leaves: a teladi medical
-    // supplies factory) after them, docks and piers last
+    // supplies factory) after them, docks, piers and shipyards last
     const leaf = m => G.get(m).snaps.length < 2;
     const order = list.filter(m => !isDock(m) && G.get(m) && G.get(m).snaps.length).sort((a, b) => leaf(a) - leaf(b) || vol(b) - vol(a))
       .concat(list.filter(m => isDock(m) && G.get(m) && G.get(m).snaps.length));
@@ -214,6 +267,9 @@ const Layout = (() => {
     const connRace = st.connRace || stationRace(st);
     const crossName = crossFor(connRace);
     const cross = crossName ? await geometry(crossName) : null;
+    const needVenture = order.some(m => G.get(m).snaps.some(s => s.venture));
+    const vCrosses = [];
+    if (needVenture) for (const vn of ventureCrossNames()) { const vg = await geometry(vn); if (vg) vCrosses.push({ macro: vn, g: vg }); }
     // the straight pieces of the chains (the last resort, see chainFor), loaded only when a chain is needed
     let straight = null;
 
@@ -222,19 +278,22 @@ const Layout = (() => {
     const open = [];   // {pi, s (snap index of placed), P, Q}
     let lo = [0, 0, 0], hi = [0, 0, 0];
     const mass = [0, 0, 0]; let nMass = 0;
-    const addPlaced = (macro, T, g, link) => {
+    const addPlaced = (macro, T, g, link, apps) => {
       const pi = placed.length;
       const wb = worldBox(g.box, T);
+      const isConn = !!(link && link.connector) || isConnMacro(macro);
+      const approaches = !isConn ? (apps || approachBoxes(g, T, null, isDock(macro))) : [];
       // run: how many modules with two snaps (habitations, most factories) end here in a straight chain
       const run = g.snaps.length === 2 && !(link && link.connector) ? (link && placed[link.pred] ? placed[link.pred].run : 0) + 1 : 0;
-      placed.push({ macro, T, box: wb, link, run, conn: !!(link && link.connector) || macro === crossName });
+      placed.push({ macro, T, box: wb, approaches, link, run, conn: isConn });
       for (let i = 0; i < 3; i++) mass[i] += (wb.lo[i] + wb.hi[i]) / 2;
       nMass++;
       gridAdd(pi, wb);
+      for (const ab of approaches) appGridAdd(pi, ab);
       if (pi === 0) { lo = wb.lo.slice(); hi = wb.hi.slice(); } else for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], wb.lo[i]); hi[i] = Math.max(hi[i], wb.hi[i]); }
       g.snaps.forEach((s, si) => {
         if (link && si === link.snap) return;
-        open.push({ pi, s: si, name: s.name, P: T.p.map((v, i) => v + qrot(T.q, s.p)[i]), Q: qmul(T.q, s.q) });
+        open.push({ pi, s: si, name: s.name, venture: !!s.venture, P: T.p.map((v, i) => v + qrot(T.q, s.p)[i]), Q: qmul(T.q, s.q) });
       });
       return pi;
     };
@@ -243,6 +302,23 @@ const Layout = (() => {
 
     // compactness of the structure with an extra box: the largest extent first, then the sum of the extents
     const CONN_PENALTY = 250, W_MASS = 0.5, MAX_RUN = 3, APPROACH = 1500;
+    // Ship approach corridors from <exclusionzone> connections (actual dock/pier axes rather than only parent snap D).
+    function approachBoxes(g, T, D, dock) {
+      const out = [];
+      if (g.exclusions && g.exclusions.length) {
+        for (const ex of g.exclusions) {
+          const pw = T.p.map((v, i) => v + qrot(T.q, ex.p)[i]);
+          const de = qrot(T.q, ex.d);
+          const start = ex.xl ? 1000 : 150, len = ex.xl ? 6000 : 1500, r = ex.xl ? 450 : 200;
+          const p0 = pw.map((v, i) => v + de[i] * start), p1 = pw.map((v, i) => v + de[i] * len);
+          out.push({ lo: [0, 1, 2].map(i => Math.min(p0[i], p1[i]) - r), hi: [0, 1, 2].map(i => Math.max(p0[i], p1[i]) + r) });
+        }
+      } else if (dock && D) {
+        const wb = worldBox(g.box, T);
+        out.push({ lo: wb.lo.map((v, i) => v + D[i] * APPROACH), hi: wb.hi.map((v, i) => v + D[i] * APPROACH) });
+      }
+      return out;
+    }
     function score(boxes, dock, T) {
       const l = lo.slice(), h = hi.slice();
       for (const b of boxes) for (let i = 0; i < 3; i++) { l[i] = Math.min(l[i], b.lo[i]); h[i] = Math.max(h[i], b.hi[i]); }
@@ -254,74 +330,89 @@ const Layout = (() => {
       const b = boxes[0], m = [0, 1, 2].map(i => (b.lo[i] + b.hi[i]) / 2);
       return Math.max(...e) + 0.3 * (e[0] + e[1] + e[2]) + W_MASS * Math.hypot(m[0] - mass[0] / nMass, m[1] - mass[1] / nMass, m[2] - mass[2] / nMass);
     }
-    // a module put with its snap s on a free snap at P (outward direction D), in one of the yaw / roll orientations:
-    // the snap points meet, the snaps face each other, the module lies outwards of the snap
+    // a module put with its snap s on a free open snap o, twisted around the joint axis by deg degrees:
+    // exact quaternion alignment guarantees snap points meet and face opposite at any yaw angle (e.g. Boron hex, HQ)
     let loose = false;
-    function placeOn(P, D, g, s, o) {
-      const sp = qrot(o.q, s.p);
-      const T = { p: [P[0] - sp[0], P[1] - sp[1], P[2] - sp[2]], q: o.q, e: { yaw: o.yaw, roll: o.roll } };
-      const c = qrot(o.q, g.box.c), cw = [T.p[0] + c[0], T.p[1] + c[1], T.p[2] + c[2]];
-      const out = (cw[0] - P[0]) * D[0] + (cw[1] - P[1]) * D[1] + (cw[2] - P[2]) * D[2];
-      // outwards of the snap (snaps may lie well inside the box); loose (only where nothing else fits, see make's
-      // loop): a flat module whose box is less than 100 m thick along the snap (a terran / boron harbor on a snap
-      // facing down, its box centre 46 m from the snap) when the box lies outwards for the most part
-      if (out < 50 && !(loose && out >= 0.8 * [0, 1, 2].reduce((n, i) => { const ax = [0, 0, 0]; ax[i] = 1; return n + Math.abs(dot(qrot(o.q, ax), D)) * g.box.h[i]; }, 0))) return null;
-      // the snaps face each other (all the player's connections do); with yaw / roll only, a side snap cannot face an
-      // up / down one: such a joint goes through a connector
-      const ds = qrot(qmul(o.q, s.q), [0, 0, 1]);
-      if (ds[0] * D[0] + ds[1] * D[1] + ds[2] * D[2] > -0.99) return null;
-      T.bend = 0;
+    function placeOn(o, D, g, s, twist) {
+      if (!!o.venture !== !!s.venture) return null;
+      const sDir = qrot(s.q, [0, 0, 1]);
+      // keep horizontal modules level and vertical modules vertical in normal pass (use crosses to turn between planes)
+      if (!loose && (Math.abs(D[1]) > 0.5) !== (Math.abs(sDir[1]) > 0.5)) return null;
+      const q = alignSnap(o.Q, s.q, twist);
+      const sp = qrot(q, s.p);
+      const T = { p: [o.P[0] - sp[0], o.P[1] - sp[1], o.P[2] - sp[2]], q };
+      const c = qrot(q, g.box.c), cw = [T.p[0] + c[0], T.p[1] + c[1], T.p[2] + c[2]];
+      const out = (cw[0] - o.P[0]) * D[0] + (cw[1] - o.P[1]) * D[1] + (cw[2] - o.P[2]) * D[2];
+      // outwards of the snap (snaps may lie well inside the box); loose: flat harbors facing down
+      if (out < 50 && !(loose && out >= 0.8 * [0, 1, 2].reduce((n, i) => { const ax = [0, 0, 0]; ax[i] = 1; return n + Math.abs(dot(qrot(q, ax), D)) * g.box.h[i]; }, 0))) return null;
       return T;
     }
     // a spatial grid of the placed boxes (2 km cells): a box is checked only against its neighbours
-    const CELL = 2000, grid = new Map();
+    const CELL = 2000, grid = new Map(), appGrid = new Map();
     const cellsOf = b => { const out = []; for (let x = Math.floor(b.lo[0] / CELL); x <= Math.floor(b.hi[0] / CELL); x++) for (let y = Math.floor(b.lo[1] / CELL); y <= Math.floor(b.hi[1] / CELL); y++) for (let z = Math.floor(b.lo[2] / CELL); z <= Math.floor(b.hi[2] / CELL); z++) out.push(x + ',' + y + ',' + z); return out; };
     const gridAdd = (i, b) => { for (const k of cellsOf(b)) { if (!grid.has(k)) grid.set(k, []); grid.get(k).push(i); } };
+    const appGridAdd = (i, b) => { for (const k of cellsOf(b)) { if (!appGrid.has(k)) appGrid.set(k, []); appGrid.get(k).push({ i, b }); } };
     const shrink = (b, f) => { const c = [0, 1, 2].map(i => (b.lo[i] + b.hi[i]) / 2), h = [0, 1, 2].map(i => (b.hi[i] - b.lo[i]) / 2 * (1 - f)); return { lo: c.map((v, i) => v - h[i]), hi: c.map((v, i) => v + h[i]) }; };
-    // the boxes are much rougher than the modules (snaps often lie inside them: a teladi L habitation's snap is 400 m
-    // from its centre, its box 715 m): the module it is joined to is not checked (the game puts them together), the
-    // others with both boxes shrunk by 15 %
-    const SH = 0.05;
-    // connectors are thin tubes in large boxes: the game's own plans put them right through habitations (a teladi
-    // cross half inside an L habitation): they are checked against each other only, modules against modules only
-    function fitsAt(wb, parent, conn) {
-      const a = shrink(wb, SH), seen = new Set();
+    const SH = 0.05, SH_MIX = 0.22;
+    function fitsAt(wb, parent, conn, apps) {
+      const a = shrink(wb, SH), aMix = shrink(wb, SH_MIX), seen = new Set();
       for (const k of cellsOf(wb)) for (const i of grid.get(k) || []) {
-        if (seen.has(i) || i === parent || !!conn !== !!placed[i].conn) continue; seen.add(i);
-        if (overlap(a, shrink(placed[i].box, SH))) return false;
+        if (seen.has(i) || i === parent) continue; seen.add(i);
+        if (!!conn === !!placed[i].conn) {
+          if (overlap(a, shrink(placed[i].box, SH))) return false;
+        } else {
+          // keep connector hubs outside solid part_main hulls while allowing snap contact at the surface
+          if (overlap(aMix, shrink(placed[i].box, SH_MIX))) return false;
+        }
+      }
+      // both solid modules and connectors stay clear of dock/pier/shipyard exclusion corridors
+      for (const k of cellsOf(wb)) for (const { i, b } of appGrid.get(k) || []) {
+        if (i !== parent && overlap(a, b)) return false;
+      }
+      if (!conn && apps && apps.length) {
+        for (const ab of apps) {
+          const seenA = new Set(), as = shrink(ab, SH);
+          for (const k of cellsOf(ab)) for (const i of grid.get(k) || []) {
+            if (seenA.has(i) || i === parent) continue; seenA.add(i);
+            if (overlap(as, shrink(placed[i].box, SH))) return false;
+          }
+          for (const k of cellsOf(ab)) for (const { i, b } of appGrid.get(k) || []) {
+            if (i !== parent && overlap(as, b)) return false;
+          }
+        }
       }
       return true;
     }
     const dirOf = Q => qrot(Q, [0, 0, 1]);
-    // a cross on a free snap: it is symmetric, one position is enough (the first orientation that faces it)
-    function crossOn(P, D) {
-      for (let ci = 0; ci < cross.snaps.length; ci++) for (const cor of ORIENTS) {
-        const T = placeOn(P, D, cross, cross.snaps[ci], cor);
-        if (T) return { T, ci, box: worldBox(cross.box, T) };
-      }
-      return null;
-    }
-    const snapAt = (T, s) => ({ P: T.p.map((v, i) => v + qrot(T.q, s.p)[i]), D: dirOf(qmul(T.q, s.q)) });
-    // the module on a snap (P, D): the best of its snaps and orientations, or null
-    function moduleOn(P, D, g, dock, check, extra) {
-      let b = null;
-      for (let si = 0; si < g.snaps.length; si++) for (const or of ORIENTS) {
-        const T = placeOn(P, D, g, g.snaps[si], or);
+    // shared unique-orientation enumeration for crosses and chain pieces (deduplicated by outgoing snap positions)
+    function uniqueOrientations(o, D, pg, predPi, fitFn) {
+      const out = [], seenSig = new Set();
+      for (let ci = 0; ci < pg.snaps.length; ci++) for (const tw of TWISTS) {
+        const T = placeOn(o, D, pg, pg.snaps[ci], tw);
         if (!T) continue;
-        let wb = worldBox(g.box, T, dock ? 0.25 : 0);
-        // a dock or pier is outside: no module in its box moved 1.5 km on outwards (the ships' approach)
-        if (dock) { const w2 = { lo: wb.lo.map((v, i) => v + D[i] * APPROACH), hi: wb.hi.map((v, i) => v + D[i] * APPROACH) };
-          wb = { lo: wb.lo.map((v, i) => Math.min(v, w2.lo[i])), hi: wb.hi.map((v, i) => Math.max(v, w2.hi[i])) }; }
-        if (!check(wb)) continue;
-        // never on the very spot of another module: two leaves (teladi medical supplies factories) hung from different
-        // crosses met back to back at one origin - their boxes only touch (the overlap tolerance), the game's own plans
-        // never put two modules within 200 m of each other's origin (Гиперион, 2026-11-21)
+        const box = worldBox(pg.box, T);
+        if (!fitFn(box, predPi)) continue;
+        const sig = pg.snaps.filter((_, si) => si !== ci).map(s => {
+          const sp = qrot(T.q, s.p);
+          return (s.venture ? 'v:' : '') + [0, 1, 2].map(k => Math.round((T.p[k] + sp[k]) / 20)).join(',');
+        }).sort().join('|');
+        if (!seenSig.has(sig)) { seenSig.add(sig); out.push({ T, ci, box, cj: -1 }); }
+      }
+      return out;
+    }
+    const snapAt = (T, s) => ({ P: T.p.map((v, i) => v + qrot(T.q, s.p)[i]), Q: qmul(T.q, s.q), D: dirOf(qmul(T.q, s.q)), venture: !!s.venture });
+    // the module on an open snap o (D outward): the best of its snaps and twists, or null
+    function moduleOn(o, D, g, dock, check, extra) {
+      let b = null;
+      for (let si = 0; si < g.snaps.length; si++) for (const tw of TWISTS) {
+        const T = placeOn(o, D, g, g.snaps[si], tw);
+        if (!T) continue;
+        const wb = worldBox(g.box, T);
+        const apps = approachBoxes(g, T, D, dock);
+        if (!check(wb, apps)) continue;
         if (placed.some(p => !p.conn && Math.hypot(p.T.p[0] - T.p[0], p.T.p[1] - T.p[1], p.T.p[2] - T.p[2]) < 50)) continue;
-        // check the dock's own box too (the box stretched by the approach increases its smallest dimension and relaxes
-        // the overlap slack, which can hide an overlap on the dock itself)
-        if (dock && !check(worldBox(g.box, T))) continue;
-        const sc = score([wb, ...extra], dock, T);
-        if (!b || sc < b.score) b = { score: sc, si, T };
+        const sc = score([wb, ...apps, ...extra], dock, T);
+        if (!b || sc < b.score) b = { score: sc, si, T, apps };
       }
       return b;
     }
@@ -334,59 +425,58 @@ const Layout = (() => {
       let cand = open.map((o, oi) => ({ o, oi, d: Math.hypot(o.P[0] - c0[0], o.P[1] - c0[1], o.P[2] - c0[2]) }));
       cand.sort((a, b) => a.d - b.d);
       if (!all) cand = cand.slice(0, 100);
+      const isVentMod = g.snaps.some(s => s.venture);
+      const crossPool = [];
+      if (isVentMod) crossPool.push(...vCrosses);
+      if (cross) crossPool.push({ macro: crossName, g: cross });
       // a place that would leave no free snap while modules are still to come is not taken
       const take = (r, oi, conn, conn2, pen) => {
         if (!r) return;
-        const left = open.length - 1 + g.snaps.length - 1 + (conn ? cross.snaps.length - 2 : 0) + (conn2 ? cross.snaps.length - 2 : 0);
+        const left = open.length - 1 + g.snaps.length - 1 + (conn ? conn.g.snaps.length - 2 : 0) + (conn2 ? conn2.g.snaps.length - 2 : 0);
         if (left < 1 && remaining > 0) return;
-        if (!bestC || r.score + pen < bestC.score) bestC = { score: r.score + pen, oi, si: r.si, T: r.T, conn, conn2 };
+        if (!bestC || r.score + pen < bestC.score) bestC = { score: r.score + pen, oi, si: r.si, T: r.T, apps: r.apps, conn, conn2 };
       };
-      // pruning: the placed boxes only grow, so a place blocked once stays blocked. A free snap where every option of a
-      // macro failed (o.dead: macros) is not tried again for that macro, a cross that does not fit on it (o.noCross) or
-      // on one of its arms (o.noCross2: arm indexes) not again for any module. The failure depends on the module's
-      // geometry, so the snap itself stays open for the others; the candidates (the nearest 100) are the same as without
-      // the pruning, so is the result.
       for (const { o, oi } of cand) {
         if (!loose && o.dead && o.dead.has(macro)) continue;
         let any = false;
         const D = dirOf(o.Q);
         // a chain longer than MAX_RUN goes on through a connector (where it can branch), not straight on
         if (!(g.snaps.length === 2 && placed[o.pi].run >= MAX_RUN)) {
-          const r = moduleOn(o.P, D, g, dock, wb => fitsAt(wb, o.pi), []);
+          const r = moduleOn(o, D, g, dock, (wb, apps) => fitsAt(wb, o.pi, false, apps), []);
           if (r) any = true;
           take(r, oi, null, null, 0);
         }
-        if (!viaConn || !cross) continue;
-        const c1 = o.noCross ? null : crossOn(o.P, D);
-        if (!c1 || !fitsAt(c1.box, o.pi, true)) { o.noCross = true; if (!any && !loose) (o.dead = o.dead || new Set()).add(macro); continue; }
-        for (let cj = 0; cj < cross.snaps.length; cj++) {
-          if (cj === c1.ci) continue;
-          const s1 = snapAt(c1.T, cross.snaps[cj]);
-          const r1 = moduleOn(s1.P, s1.D, g, dock, wb => fitsAt(wb, -1), [c1.box]);
-          if (r1) any = true;
-          take(r1, oi, { ci: c1.ci, cj, T: c1.T }, null, CONN_PENALTY);
-          if (o.noCross2 && o.noCross2.has(cj)) continue;
-          const c2 = crossOn(s1.P, s1.D);
-          if (!c2 || !fitsAt(c2.box, -1, true)) { (o.noCross2 = o.noCross2 || new Set()).add(cj); continue; }
-          for (let cl = 0; cl < cross.snaps.length; cl++) {
-            if (cl === c2.ci) continue;
-            const s2 = snapAt(c2.T, cross.snaps[cl]);
-            const r2 = moduleOn(s2.P, s2.D, g, dock, wb => fitsAt(wb, -1), [c1.box, c2.box]);
-            if (r2) any = true;
-            take(r2, oi, { ci: c1.ci, cj, T: c1.T }, { ck: c2.ci, cl, T: c2.T }, 2 * CONN_PENALTY);
+        if (!viaConn || !crossPool.length) continue;
+        for (const cr of crossPool) {
+          if (!cr.g) continue;
+          const c1s = (!isVentMod && o.noCross) ? [] : uniqueOrientations(o, D, cr.g, o.pi, (box, ppi) => fitsAt(box, ppi, true));
+          if (!c1s.length && cr.macro === crossName) { o.noCross = true; }
+          for (const c1 of c1s) {
+            for (let cj = 0; cj < cr.g.snaps.length; cj++) {
+              if (cj === c1.ci) continue;
+              const s1 = snapAt(c1.T, cr.g.snaps[cj]);
+              const r1 = moduleOn(s1, s1.D, g, dock, (wb, apps) => fitsAt(wb, -1, false, apps), [c1.box]);
+              if (r1) any = true;
+              take(r1, oi, { macro: cr.macro, g: cr.g, ci: c1.ci, cj, T: c1.T }, null, CONN_PENALTY);
+              for (const cr2 of crossPool) {
+                if (!cr2.g) continue;
+                for (const c2 of uniqueOrientations(s1, s1.D, cr2.g, -1, (box, ppi) => fitsAt(box, ppi, true))) {
+                  for (let cl = 0; cl < cr2.g.snaps.length; cl++) {
+                    if (cl === c2.ci) continue;
+                    const s2 = snapAt(c2.T, cr2.g.snaps[cl]);
+                    const r2 = moduleOn(s2, s2.D, g, dock, (wb, apps) => fitsAt(wb, -1, false, apps), [c1.box, c2.box]);
+                    if (r2) any = true;
+                    take(r2, oi, { macro: cr.macro, g: cr.g, ci: c1.ci, cj, T: c1.T }, { macro: cr2.macro, g: cr2.g, ck: c2.ci, cl, T: c2.T }, 2 * CONN_PENALTY);
+                  }
+                }
+              }
+            }
           }
         }
         if (!any && !loose) (o.dead = o.dead || new Set()).add(macro);
       }
       return bestC;
     }
-    // the last resort, when best() found no place at all (a huge station: the free snaps are all inside the built-up
-    // area): a chain of connectors out of it. It starts on a free snap facing away from the centre (the farthest
-    // first), goes on straight with the longest straight piece that fits (struct_<race>_base_* / _vertical_*) and turns
-    // through a cross where the straight way is blocked; after each piece the module is tried on the piece's free end
-    // and on the arms of a cross put there. Connector pieces collide with connectors only, the module with modules only
-    // (as fitsAt). The first chain found from each start (a depth-first walk, CHAIN_BUDGET pieces tried at most) is
-    // scored as best() does plus CONN_PENALTY per piece; the best of all starts is taken.
     const CHAIN_STARTS = 30, CHAIN_MAX = 12, CHAIN_BUDGET = 40;
     function chainFor(macro, g, dock) {
       const c0 = centre();
@@ -395,33 +485,28 @@ const Layout = (() => {
       let starts = mapped.filter(x => dot(x.D, away(x.o)) > 0).sort((a, b) => b.d - a.d).slice(0, CHAIN_STARTS);
       if (!starts.length) starts = mapped.sort((a, b) => b.d - a.d).slice(0, CHAIN_STARTS);
       let bestC = null;
+      const isVentMod = g.snaps.some(s => s.venture);
+      const chainCrosses = isVentMod ? [...vCrosses, ...(cross ? [{ macro: crossName, g: cross }] : [])] : (cross ? [{ macro: crossName, g: cross }] : []);
       for (const s0 of starts) {
         const chain = []; // {macro, g, T, ci (the snap on its predecessor), cj (the snap the next one is on), box}
         let budget = CHAIN_BUDGET;
         // a piece on the chain's end: free of the placed connectors and of the chain's pieces (not of the one it is on)
-        const pieceFits = box => {
-          if (!fitsAt(box, chain.length ? -1 : s0.o.pi, true)) return false;
+        const pieceFits = (box, ppi) => {
+          if (!fitsAt(box, ppi, true)) return false;
           const a = shrink(box, SH);
           for (let i = 0; i < chain.length - 1; i++) if (overlap(a, shrink(chain[i].box, SH))) return false;
           return true;
         };
-        const pieceOn = (P, D, pg, pmacro) => {
-          for (let ci = 0; ci < pg.snaps.length; ci++) for (const or of ORIENTS) {
-            const T = placeOn(P, D, pg, pg.snaps[ci], or);
-            if (!T) continue;
-            const box = worldBox(pg.box, T);
-            if (pieceFits(box)) return { macro: pmacro, g: pg, T, ci, cj: -1, box };
-          }
-          return null;
-        };
-        // the module on the end (P, D) of the chain (the last piece's snap cj)
-        const tryModule = (P, D) => {
-          const r = moduleOn(P, D, g, dock, wb => fitsAt(wb, -1), chain.map(p => p.box));
+        const pieceAll = (oEnd, D, pg, pmacro) => uniqueOrientations(oEnd, D, pg, chain.length ? -1 : s0.o.pi, pieceFits)
+          .map(x => ({ macro: pmacro, g: pg, T: x.T, ci: x.ci, cj: -1, box: x.box }));
+        // the module on the end (oEnd, D) of the chain (the last piece's snap cj)
+        const tryModule = (oEnd, D) => {
+          const r = moduleOn(oEnd, D, g, dock, (wb, apps) => fitsAt(wb, -1, false, apps), chain.map(p => p.box));
           if (!r) return false;
           const left = open.length - 1 + chain.reduce((n, p) => n + p.g.snaps.length - 2, 0) + g.snaps.length - 1;
           if (left < 1 && remaining > 0) return false;
           const sc = r.score + CONN_PENALTY * chain.length;
-          if (!bestC || sc < bestC.score) bestC = { score: sc, oi: s0.oi, si: r.si, T: r.T, chain: chain.map(p => Object.assign({}, p)) };
+          if (!bestC || sc < bestC.score) bestC = { score: sc, oi: s0.oi, si: r.si, T: r.T, apps: r.apps, chain: chain.map(p => Object.assign({}, p)) };
           return true;
         };
         // the arms of a cross on the chain's end other than the one it is on, the most outward first
@@ -436,45 +521,50 @@ const Layout = (() => {
           }
           return out.sort((x, y) => y.w - x.w);
         };
-        // depth-first: the chain ends in (P, D)
-        const walk = (P, D) => {
-          if (chain.length && tryModule(P, D)) return true;
+        // depth-first: the chain ends in (oEnd, D)
+        const walk = (oEnd, D) => {
+          if (chain.length && tryModule(oEnd, D)) return true;
           if (chain.length >= CHAIN_MAX || budget <= 0) return false;
-          // a cross here, the module on one of its arms
-          const pc = cross ? pieceOn(P, D, cross, crossName) : null;
-          if (pc) {
+          const pcs = [];
+          for (const cc of chainCrosses) if (cc.g) pcs.push(...pieceAll(oEnd, D, cc.g, cc.macro));
+          for (const pc of pcs) {
+            if (budget <= 0) break;
             budget--;
             chain.push(pc);
-            for (const a of arms(pc, D, false)) { pc.cj = a.cj; if (tryModule(a.e.P, a.e.D)) return true; }
+            for (const a of arms(pc, D, false)) { pc.cj = a.cj; if (tryModule(a.e, a.e.D)) return true; }
             chain.pop();
           }
           // straight on, the longest piece that fits
           for (const sp of straight) {
-            const p = pieceOn(P, D, sp.g, sp.macro);
-            if (!p) continue;
-            budget--;
-            p.cj = 1 - p.ci;
-            chain.push(p);
-            const e = snapAt(p.T, sp.g.snaps[p.cj]);
-            if (walk(e.P, e.D)) return true;
-            chain.pop();
+            const ps = pieceAll(oEnd, D, sp.g, sp.macro);
+            if (!ps.length) continue;
+            for (const p of ps) {
+              if (budget <= 0) break;
+              budget--;
+              p.cj = 1 - p.ci;
+              chain.push(p);
+              const e = snapAt(p.T, sp.g.snaps[p.cj]);
+              if (walk(e, e.D)) return true;
+              chain.pop();
+            }
             break;
           }
           // a turn through a cross (not back towards the centre)
-          if (pc && budget > 0) {
+          for (const pc of pcs) {
+            if (budget <= 0) break;
             budget--;
             chain.push(pc);
             for (const a of arms(pc, D, true)) {
               if (a.w < -0.1) continue;
               pc.cj = a.cj;
-              if (walk(a.e.P, a.e.D)) return true;
+              if (walk(a.e, a.e.D)) return true;
               if (budget <= 0) break;
             }
             chain.pop();
           }
           return false;
         };
-        walk(s0.o.P, s0.D);
+        walk(s0.o, s0.D);
       }
       return bestC;
     }
@@ -491,22 +581,23 @@ const Layout = (() => {
           predSnap = open[k].name; open.splice(k, 1);
           pred = pi;
         }
-        return addPlaced(macro, c.T, g, { pred, predSnap, snap: c.si, snapName: g.snaps[c.si].name, connector });
+        return addPlaced(macro, c.T, g, { pred, predSnap, snap: c.si, snapName: g.snaps[c.si].name, connector }, c.apps);
       }
       if (c.conn) {
         // the connector(s) first, then the module on the last one's snap
         const take = (pi, s) => { const k = open.findIndex(x => x.pi === pi && x.s === s); const oc = open[k]; open.splice(k, 1); return oc; };
-        const pc = addPlaced(crossName, c.conn.T, cross, { pred: o.pi, predSnap: o.name, snap: c.conn.ci, snapName: cross.snaps[c.conn.ci].name, connector: true });
+        const cg = c.conn.g, pc = addPlaced(c.conn.macro, c.conn.T, cg, { pred: o.pi, predSnap: o.name, snap: c.conn.ci, snapName: cg.snaps[c.conn.ci].name, connector: true });
         connectors++;
         let oc = take(pc, c.conn.cj), last = pc;
         if (c.conn2) {
-          last = addPlaced(crossName, c.conn2.T, cross, { pred: pc, predSnap: oc.name, snap: c.conn2.ck, snapName: cross.snaps[c.conn2.ck].name, connector: true });
+          const cg2 = c.conn2.g;
+          last = addPlaced(c.conn2.macro, c.conn2.T, cg2, { pred: pc, predSnap: oc.name, snap: c.conn2.ck, snapName: cg2.snaps[c.conn2.ck].name, connector: true });
           connectors++;
           oc = take(last, c.conn2.cl);
         }
-        return addPlaced(macro, c.T, g, { pred: last, predSnap: oc.name, snap: c.si, snapName: g.snaps[c.si].name, connector });
+        return addPlaced(macro, c.T, g, { pred: last, predSnap: oc.name, snap: c.si, snapName: g.snaps[c.si].name, connector }, c.apps);
       }
-      return addPlaced(macro, c.T, g, { pred: o.pi, predSnap: o.name, snap: c.si, snapName: g.snaps[c.si].name, connector });
+      return addPlaced(macro, c.T, g, { pred: o.pi, predSnap: o.name, snap: c.si, snapName: g.snaps[c.si].name, connector }, c.apps);
     };
 
     let remaining = 0;
@@ -514,18 +605,18 @@ const Layout = (() => {
     if (base) {
       // the base entries where the plan has them; a joint (predecessor) takes the snaps of both sides
       const byIdx = new Map();
-      base.forEach((e, idx) => { if (e.idx != null) byIdx.set(e.idx, idx); });
+      base.forEach((e, idx) => { byIdx.set(e.idx != null ? e.idx : idx + 1, idx); });
       for (const e of base) {
-        const g = G.get(e.macro) || { snaps: [], box: { c: [0, 0, 0], h: [1, 1, 1] } };
-        const T = { p: e.p.slice(), q: qnorm(compose(e.rot.yaw, e.rot.pitch * pitchSign, e.rot.roll)) };
+        const g = G.get(e.macro) || { snaps: [], box: { c: [0, 0, 0], h: [1, 1, 1] }, exclusions: [] };
+        const T = { p: e.p.slice(), q: e.q ? qnorm(e.q) : qnorm(compose(e.rot.yaw, e.rot.pitch * pitchSign, e.rot.roll)) };
         const pred = e.pred != null && byIdx.has(e.pred) ? byIdx.get(e.pred) : null;
-        const isConn = /^struct_/.test(e.macro);
+        const isConn = isConnMacro(e.macro);
         const conn = e.conn ? e.conn.toLowerCase() : null;
         const predConn = e.predConn ? e.predConn.toLowerCase() : null;
         const si = conn ? g.snaps.findIndex(x => x.name === conn) : -1;
         const link = pred != null ? { pred, predSnap: predConn, snap: si, snapName: conn, connector: isConn } : isConn ? { connector: true } : null;
         const pi = addPlaced(e.macro, T, g, link);
-        placed[pi].raw = e.raw; placed[pi].baseIdx = e.idx;
+        placed[pi].raw = e.raw; placed[pi].baseIdx = e.idx != null ? e.idx : pi + 1;
       }
       for (const e of base) {
         const pred = e.pred != null && byIdx.has(e.pred) ? byIdx.get(e.pred) : null;
@@ -577,10 +668,10 @@ const Layout = (() => {
     L.entries.forEach((e, i) => { if (e.baseIdx != null) newIdx.set(e.baseIdx, i + 1); });
     L.entries.forEach((e, i) => {
       if (e.raw) {
-        let r = e.raw.replace(/\s+xmlns="[^"]*"/g, '');
+        let r = e.raw.trim().replace(/\s+xmlns="[^"]*"/g, '');
         r = r.replace(/^(<entry\b[^>]*?\bindex=")(\d+)/, (m0, a) => a + (i + 1));
         r = r.replace(/(<predecessor\b[^>]*?\bindex=")(\d+)/g, (m0, a, n) => a + (newIdx.get(Number(n)) || n));
-        x += indent + r.trim() + '\n';
+        x += indent + r + '\n';
         return;
       }
       const r = e.T.e ? { yaw: e.T.e.yaw, pitch: 0, roll: e.T.e.roll } : euler(e.T.q);

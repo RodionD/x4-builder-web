@@ -42,7 +42,8 @@ const Planner = (() => {
       idx: numOr(e.idx, 0), macro: String(e.macro), conn: e.conn != null ? strOr(e.conn, null) : null,
       pred: e.pred != null && isFinite(Number(e.pred)) ? Number(e.pred) : null,
       predConn: e.predConn != null ? strOr(e.predConn, null) : null,
-      p, rot: { yaw: numOr(r.yaw, 0), pitch: numOr(r.pitch, 0), roll: numOr(r.roll, 0) },
+      p, q: Array.isArray(e.q) && e.q.length === 4 ? e.q.map(x => numOr(x, 0)) : null,
+      rot: { yaw: numOr(r.yaw, 0), pitch: numOr(r.pitch, 0), roll: numOr(r.roll, 0) },
       raw: strOr(e.raw, ''),
     };
   };
@@ -140,7 +141,7 @@ const Planner = (() => {
       need: 0, capacity: 0, races: [], workers: 0, effect: 0, modules: [], balance: new Map(),
       storage: new Map(), buildcost: new Map(), buildtime: 0, price: { min: 0, avg: 0, max: 0 }, counts: {}, missing: [],
       volumes: new Map(),
-      parts: { turret: {}, shield: {}, docks: {}, dockCapacity: {}, drones: 0 },
+      parts: { turret: {}, shield: {}, docks: {}, dockCapacity: {}, tradeDocks: { m: 0, l: 0 }, drones: 0 },
     };
     const hull = (st.hull == null ? 100 : st.hull) / 100;
     const sun = (st.sunlight == null ? 100 : st.sunlight) / 100;
@@ -157,7 +158,7 @@ const Planner = (() => {
       if (!sm.enabled) continue;
       // turrets, shields, docking places and drone capacity of the enabled modules
       if (m.parts) {
-        for (const k of ['turret', 'shield', 'docks', 'dockCapacity']) for (const [z, v] of Object.entries(m.parts[k])) r.parts[k][z] = (r.parts[k][z] || 0) + v * n;
+        for (const k of ['turret', 'shield', 'docks', 'dockCapacity', 'tradeDocks']) for (const [z, v] of Object.entries(m.parts[k] || {})) r.parts[k][z] = (r.parts[k][z] || 0) + v * n;
         r.parts.drones += m.parts.drones * n;
       }
       if (m.isProduction || m.class === 'buildmodule') r.need += m.workforceMax * n;
@@ -196,7 +197,7 @@ const Planner = (() => {
         let eff = work === -1 ? hull : hull * (1 + work);
         if (sunl !== -1) eff *= sunl;
         const amount = (q.amount != null ? q.amount : p.amount);
-        const made = Math.trunc(amount * eff) * cycles * qa * n;
+        const made = Math.trunc(Math.round(amount * eff * 1e9) / 1e9) * cycles * qa * n;
         addWare(r.balance, q.ware, made, 'p');
         mod.wares.push({ ware: q.ware, method: p.method, made, eff, time: p.time });
         for (const list of [p.primary, p.secondary]) for (const res of list) {
@@ -221,9 +222,9 @@ const Planner = (() => {
     }
     // ship building (shipbuild.js keeps st.shipDemand: resources per hour of the ordered ships); only while there are
     // orders: the demand of the last removed order stays in st.shipDemand until the next compute
-    if (st.shipOrders && st.shipOrders.length && st.shipDemand && st.shipDemand.wares) for (const [w, a] of Object.entries(st.shipDemand.wares)) addWare(r.balance, w, Math.ceil(a * period / 3600), 'b');
+    if (st.shipOrders && st.shipOrders.length && st.shipDemand && st.shipDemand.wares) for (const [w, a] of Object.entries(st.shipDemand.wares)) addWare(r.balance, w, Math.ceil(Math.round(a * period / 3600 * 1e9) / 1e9), 'b');
     // the station's own missiles and defence drones (stationloadout.js supply: their build resources per hour)
-    if (typeof StationLoadout !== 'undefined' && st.loadout && st.loadout.mode && st.loadout.mode !== 'none') for (const [w, a] of Object.entries(StationLoadout.supply(st))) addWare(r.balance, w, Math.ceil(a * period / 3600), 'b');
+    if (typeof StationLoadout !== 'undefined' && st.loadout && st.loadout.mode && st.loadout.mode !== 'none') for (const [w, a] of Object.entries(StationLoadout.supply(st))) addWare(r.balance, w, Math.ceil(Math.round(a * period / 3600 * 1e9) / 1e9), 'b');
     // values and volumes
     r.value = { min: 0, avg: 0, max: 0 };
     for (const b of r.balance.values()) {

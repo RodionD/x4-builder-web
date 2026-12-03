@@ -20,8 +20,10 @@ const Game = (() => {
     macros: new Map(),      // macro name -> path (no .xml)
     components: new Map(),  // component name -> path (no .xml)
     modules: new Map(),     // macro name -> module
+    connectors: new Set(),  // lowercase macro names of connectionmodules / struct_*
     log: [],
   };
+  const isConnector = m => /^struct_/i.test(m || '') || D.connectors.has(String(m || '').toLowerCase());
 
   const log = m => { D.log.push(m); };
 
@@ -220,13 +222,16 @@ const Game = (() => {
       const props = mac && child(mac, 'properties');
       const ds = attr(child(props, 'docksize'), 'tags');
       if (!ds) return null;
-      return { sizes: ds.split(/\s+/), capacity: num(attr(child(props, 'dock'), 'capacity')) || 0, storage: (mac.getAttribute('name') || '').includes('storage') };
+      const d = child(props, 'dock');
+      const hidden = attr(d, 'storage') === '1' || attr(d, 'hidden') === '1' || (mac.getAttribute('name') || '').includes('storage');
+      const noTrade = attr(d, 'allow') === '0' || attr(d, 'allowtrade') === '0' || attr(d, 'ventureronly') === '1' || attr(d, 'showroom') === '1';
+      return { sizes: ds.split(/\s+/), capacity: num(attr(d, 'capacity')) || 0, storage: hidden, noTrade };
     })();
     partCache.set(key, p);
     return p;
   }
   async function moduleParts(m, macroEl) {
-    const parts = { turret: {}, shield: {}, docks: {}, dockCapacity: {}, drones: 0 };
+    const parts = { turret: {}, shield: {}, docks: {}, dockCapacity: {}, tradeDocks: { m: 0, l: 0 }, drones: 0 };
     const props = child(macroEl, 'properties');
     parts.drones = num(attr(child(props, 'storage'), 'unit')) || 0;
     const comp = child(macroEl, 'component');
@@ -241,19 +246,24 @@ const Game = (() => {
       if (!ref || !/dock|shipstorage/i.test(ref)) continue;
       const bay = await dockbay(ref);
       if (!bay) continue;
-      for (const z of bay.sizes) {
-        if (!/^dock_(s|m|l|xl)$/.test(z)) continue;
+      const sizes = bay.sizes.filter(z => /^dock_(s|m|l|xl)$/.test(z));
+      for (const z of sizes) {
         let cap = bay.capacity;
         if ((z === 'dock_l' || z === 'dock_xl') && !cap) cap = 1;
         parts.dockCapacity[z] = (parts.dockCapacity[z] || 0) + cap;
         if (!bay.storage) parts.docks[z] = (parts.docks[z] || 0) + 1;
+      }
+      // one physical trade bay counts once (a pier pad has tags "dock_l dock_xl"; build/venturer/showroom bays may set allowtrade="0")
+      if (!bay.storage && !bay.noTrade) {
+        if (sizes.includes('dock_l') || sizes.includes('dock_xl')) parts.tradeDocks.l += 1;
+        else if (sizes.includes('dock_m')) parts.tradeDocks.m += 1;
       }
     }
     return parts;
   }
 
   const MODULE_CLASSES = new Set(['production', 'habitation', 'storage', 'dockarea', 'pier', 'defencemodule', 'welfaremodule',
-    'processingmodule', 'buildmodule', 'radar', 'connectionmodule']);
+    'processingmodule', 'buildmodule', 'radar', 'connectionmodule', 'ventureplatform']);
 
   function attr(el, name) { return el ? el.getAttribute(name) : null; }
   function child(el, name) { if (!el) return null; for (const c of el.children) if (c.tagName === name) return c; return null; }
@@ -313,6 +323,7 @@ const Game = (() => {
 
   async function loadModules(progress) {
     D.modules = new Map();
+    D.connectors = new Set();
     const paths = [];
     for (const [name, value] of D.macros) {
       const v = value.replace(/\\/g, '/').toLowerCase();
@@ -327,7 +338,8 @@ const Game = (() => {
       if (!doc) return;
       const ext = (v.match(/^extensions\/([^/]+)\//) || [])[1] || null;
       for (const mac of doc.getElementsByTagName('macro')) {
-        const cls = mac.getAttribute('class');
+        const cls = mac.getAttribute('class'), nm = mac.getAttribute('name');
+        if (cls === 'connectionmodule' || /^struct_/i.test(nm || '')) D.connectors.add((nm || '').toLowerCase());
         if (!MODULE_CLASSES.has(cls) || cls === 'connectionmodule') continue;
         const m = parseModule(mac, ext);
         const wid = D.wareByComponent.get((m.macro || '').toLowerCase());
@@ -371,5 +383,5 @@ const Game = (() => {
   const factionName = id => { const f = D.factions.get(id); return f ? text(f.name) || id : id; };
   const groupName = id => { const g = D.groups.get(id); return g ? text(g.name) || id : (id || ''); };
 
-  return { D, loadAll, loadTexts, text, production, raceMethod, wareName, moduleName, raceName, factionName, groupName };
+  return { D, loadAll, loadTexts, text, production, raceMethod, isConnector, wareName, moduleName, raceName, factionName, groupName };
 })();

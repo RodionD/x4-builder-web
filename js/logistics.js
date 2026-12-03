@@ -58,7 +58,7 @@ const Logistics = (() => {
       const w = Game.D.wares.get(b.id);
       const minable = w && w.tags.includes('minable');
       const scrap = w && w.tags.includes('recycling') && !(w.productions && w.productions.length);
-      const g = scrap ? GROUPS.find(x => x.salvage) : minable ? GROUPS.find(x => x.transport === b.transport && !x.salvage) : b.transport === 'container' ? GROUPS[0] : null;
+      const g = scrap ? GROUPS.find(x => x.salvage) : (minable || b.transport === 'solid' || b.transport === 'liquid') ? GROUPS.find(x => x.transport === b.transport && !x.salvage) : b.transport === 'container' ? GROUPS[0] : null;
       if (!g) continue;
       const v = Math.abs(b.net) * b.volume;
       if (b.net < 0) out[g.id].in += v; else out[g.id].out += v;
@@ -76,10 +76,10 @@ const Logistics = (() => {
       const cand = candidates(g, o.size).sort((a, b) => g.salvage ? (b.purpose === 'salvage') - (a.purpose === 'salvage') || hold(b) - hold(a) : (b.race === race) - (a.race === race) || cap(b) - cap(a));
       const ship = cand.find(s => s.macro === o.ship[g.id]) || cand[0] || null;
       const trip = o.trip[g.id] || g.trip;
-      // miners only bring in; freighters both ways, the larger side decides
-      const vol = g.mine ? dd.in : Math.max(dd.in, dd.out);
+      // miners bring in raw resources (and move solid processed scrap when present); freighters carry in and out
+      const vol = g.salvage ? dd.in : Math.max(dd.in, dd.out);
       const perShip = ship ? cap(ship) * 60 / trip : 0;
-      const needVol = g.mine ? vol * MINE_RESERVE : vol;
+      const needVol = g.mine && !g.salvage ? Math.max(dd.in * MINE_RESERVE, dd.out) : (g.salvage ? dd.in * MINE_RESERVE : vol);
       // salvage: sized by raw scrap demand with +20% reserve and at least 1 ship per primary processing module
       const proc = g.salvage ? st.modules.reduce((t, sm) => t + ((sm.enabled !== false && (Game.D.modules.get(sm.macro) || {}).class === 'processingmodule') ? sm.count || 0 : 0), 0) : 0;
       const byVol = vol > 0 && perShip ? Math.ceil(needVol / perShip - 1e-9) : 0;

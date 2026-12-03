@@ -46,28 +46,37 @@ const Wares = (() => {
   const link = id => `<a href="#" data-ware="${esc(id)}">${esc(Game.wareName(id))}</a>`;
 
   // output of one module per hour (trunc(amount * efficiency) per cycle), efficiency without / with the full workforce
-  function perHour(p, withWork) {
+  function perHour(p, withWork, qAmt = 1, sumTime = p.time, amt = p.amount) {
     let eff = 1;
     if (withWork) for (const e of p.effects) if (e.type === 'work') eff = 1 + e.product;
-    return p.time ? Math.trunc(p.amount * eff) * 3600 / p.time : 0;
+    return sumTime ? Math.trunc(Math.round(amt * eff * 1e9) / 1e9) * 3600 / sumTime * qAmt : 0;
   }
 
   function card(w) {
     const name = Game.text(w.name) || w.id;
     const prods = w.productions.map(p => {
       const fac = [...Game.D.modules.values()].filter(m => m.isProduction && m.queue.some(q => q.ware === w.id && (Game.production(q.ware, q.method) || {}).method === p.method));
-      const cycles = p.time ? 3600 / p.time : 0;
+      const mainMod = fac.slice().sort((a, b) => (a.queue.length !== 1) - (b.queue.length !== 1) || !!a.ext - !!b.ext)[0];
+      let qAmt = 1, sumTime = p.time, amt = p.amount;
+      if (mainMod && (mainMod.queue.length === 1 || fac.length === 1)) {
+        const qProds = mainMod.queue.map(q => ({ q, p: Game.production(q.ware, q.method) })).filter(x => x.p);
+        sumTime = qProds.reduce((s, x) => s + x.p.time, 0) || p.time;
+        const own = qProds.find(x => x.q.ware === w.id && x.p.method === p.method);
+        if (own && own.q.amount != null) amt = own.q.amount;
+        qAmt = mainMod.queueAmount || 1;
+      }
+      const cycles = sumTime ? 3600 / sumTime * qAmt : 0;
       const effects = p.effects.map(e => `${e.type === 'work' ? 'рабочие' : e.type === 'sunlight' ? 'солнце' : esc(e.type)} +${fmt(e.product * 100)}%`).join(', ');
       const res = [...p.primary, ...p.secondary].map(r => {
         const rw = Game.D.wares.get(r.ware);
-        return `<tr><td>${link(r.ware)}</td><td>${fmt(r.amount)}</td><td>${fmt(Math.ceil(r.amount * cycles))}</td><td>${fmt(r.amount * (rw ? rw.price.avg : 0))}</td></tr>`;
+        return `<tr><td>${link(r.ware)}</td><td>${fmt(r.amount * qAmt)}</td><td>${fmt(Math.ceil(Math.round(r.amount * cycles * 1e9) / 1e9))}</td><td>${fmt(r.amount * qAmt * (rw ? rw.price.avg : 0))}</td></tr>`;
       }).join('');
-      const inCost = [...p.primary, ...p.secondary].reduce((s, r) => s + r.amount * ((Game.D.wares.get(r.ware) || { price: { avg: 0 } }).price.avg), 0);
+      const inCost = [...p.primary, ...p.secondary].reduce((s, r) => s + r.amount * qAmt * ((Game.D.wares.get(r.ware) || { price: { avg: 0 } }).price.avg), 0);
       return `<div class="method">
         <h4>${esc(Game.text(p.name) || p.method)} <small>(${esc(p.method)})</small></h4>
-        <p class="small">Цикл ${fmt(p.time)} с, выход ${fmt(p.amount)} шт.${effects ? ' · бонусы: ' + effects : ''}</p>
-        <p>Один модуль в час: <b>${fmt(perHour(p, false))}</b> без рабочих, <b>${fmt(perHour(p, true))}</b> с полным штатом.
-          ${w.price.avg && p.amount ? `Себестоимость цикла по средним ценам ${fmt(inCost)} Кр, выход стоит ${fmt(p.amount * w.price.avg)} Кр.` : ''}</p>
+        <p class="small">Цикл ${fmt(sumTime)} с, выход ${fmt(amt * qAmt)} шт.${effects ? ' · бонусы: ' + effects : ''}</p>
+        <p>Один модуль в час: <b>${fmt(perHour(p, false, qAmt, sumTime, amt))}</b> без рабочих, <b>${fmt(perHour(p, true, qAmt, sumTime, amt))}</b> с полным штатом.
+          ${w.price.avg && amt ? `Себестоимость цикла по средним ценам ${fmt(inCost)} Кр, выход стоит ${fmt(amt * qAmt * w.price.avg)} Кр.` : ''}</p>
         ${res ? `<table class="grid"><thead><tr><th>Ресурс</th><th>За цикл</th><th>В час</th><th>Кр за цикл</th></tr></thead><tbody>${res}</tbody></table>` : '<p class="small">Без ресурсов.</p>'}
         ${fac.length ? `<p class="small">Модули: ${fac.map(m => `<span class="fac">${esc(Game.text(m.name) || m.macro)} <button data-addfac="${esc(m.macro)}" title="Добавить в текущую станцию">+ в станцию</button></span>`).join(' ')}</p>` : ''}
       </div>`;
@@ -84,7 +93,7 @@ const Wares = (() => {
     const prodUsers = users.filter(u => !buildKind(u.ware));
     const buildUsers = users.filter(u => buildKind(u.ware));
     let usersHtml = prodUsers.length ? `<table class="grid"><thead><tr><th>Товар</th><th>Метод</th><th>За цикл</th><th>В час на модуль</th></tr></thead><tbody>${
-      prodUsers.sort((a, b) => Game.wareName(a.ware).localeCompare(Game.wareName(b.ware))).map(u => `<tr><td>${link(u.ware)}</td><td>${esc(u.method)}</td><td>${fmt(u.amount)}</td><td>${fmt(Math.ceil(u.amount * 3600 / (u.time || 1)))}</td></tr>`).join('')}</tbody></table>` : '<p class="hint">В производстве товаров не используется.</p>';
+      prodUsers.sort((a, b) => Game.wareName(a.ware).localeCompare(Game.wareName(b.ware))).map(u => `<tr><td>${link(u.ware)}</td><td>${esc(u.method)}</td><td>${fmt(u.amount)}</td><td>${fmt(Math.ceil(Math.round(u.amount * 3600 / (u.time || 1) * 1e9) / 1e9))}</td></tr>`).join('')}</tbody></table>` : '<p class="hint">В производстве товаров не используется.</p>';
     const byKind = new Map();
     for (const u of buildUsers) { const k = buildKind(u.ware); if (!byKind.has(k)) byKind.set(k, []); byKind.get(k).push(u); }
     for (const [k, list] of byKind) {

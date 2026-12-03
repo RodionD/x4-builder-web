@@ -313,7 +313,7 @@ const UI = (() => {
             <label>Нужно <b>${fmt(r.need)}</b></label><label>Мест <b>${fmt(r.capacity)}</b></label>
             <label>Рабочих <input type="number" id="workers" min="0" value="${st.workers == null ? '' : esc(st.workers)}" placeholder="${fmt(r.workers)}" title="Пусто: столько, сколько нужно, но не больше мест"></label>
             <label>Бонус <b>${fmt(r.effect * 100, 1)}%</b></label>
-            <label>Солнце, % <input type="number" id="sunlight" min="0" max="1000" value="${esc(st.sunlight)}"></label>
+            <label>Солнце, % <input type="number" id="sunlight" min="0" value="${esc(st.sunlight)}"></label>
             <label>Корпус, % <input type="number" id="hull" min="0" max="100" value="${esc(st.hull)}"></label>
           </div>
           ${wfRaces ? `<p class="small">${wfRaces}</p>` : ''}
@@ -321,7 +321,7 @@ const UI = (() => {
           <h3>Баланс товаров в ${pname}</h3>
           ${balanceTable(r.balance)}
           <div id="logistics"></div>
-          ${storage ? `<h3>Склады</h3><table class="grid"><thead><tr><th>Тип</th><th>Объём, м³</th><th title="Час валового производства (или потребления) товаров этого типа">Нужно на час, м³</th><th>Покрытие</th></tr></thead><tbody>${storage}</tbody></table>` : ''}
+          ${storage ? `<h3>Склады</h3><table class="grid"><thead><tr><th>Тип</th><th>Объём, м³</th><th title="Запас на ${Expand.storeHours(st)} ч потока каждого товара (не менее 5000 м³) + 124 000 м³ под разгрузку, если груз привозят корабли">Нужно, м³</th><th>Покрытие</th></tr></thead><tbody>${storage}</tbody></table>` : ''}
           ${partsTable(r.parts)}
           <h3>Стоимость постройки</h3>
           ${costTable(r.buildcost, r.buildvalue, r.price, r.buildtime)}
@@ -380,6 +380,7 @@ const UI = (() => {
     for (const s of c.stations) {
       if (s.shipOrders && s.shipOrders.length && Ships.api.loaded && Military.api.items().length) ShipBuild.compute(s);
       if (s.loadout && s.loadout.mode !== 'none' && StationLoadout.ready()) StationLoadout.compute(s);
+      else if (!s.loadout || s.loadout.mode === 'none') s.loadoutCalc = null;
     }
     const res = Planner.calcComplex(c, S.settings.period);
     const pname = PERIODS.find(p => p[0] == S.settings.period)[1];
@@ -572,7 +573,7 @@ const UI = (() => {
   // the modules of the base plan the station has fewer of (they stay anyway: the plan is not changed)
   function baseMissing(st) {
     const need = new Map();
-    for (const e of st.base.entries) if (!/^struct_/.test(e.macro)) need.set(e.macro, (need.get(e.macro) || 0) + 1);
+    for (const e of st.base.entries) if (!Game.isConnector(e.macro)) need.set(e.macro, (need.get(e.macro) || 0) + 1);
     const out = [];
     for (const [m, n] of need) { const have = st.modules.filter(x => x.macro === m && x.enabled).reduce((t, x) => t + x.count, 0); if (have < n) out.push(m); }
     return out;
@@ -615,11 +616,13 @@ const UI = (() => {
       toast((r.where === 'folder' ? `План «${r.name}» сохранён в папку «${r.folder}».` : `План «${r.name}» скачан: положите его в папку профиля игры constructionplan.`) + extra + ' В игре: редактор станции → загрузить план.');
     }).catch(e => toast('Ошибка сохранения плана: ' + e.message));
   }
-  // the layout preview: boxes from above (x, z) and from the side (x, y); docks and connectors in their colours
-  let layoutSeq = 0;
+  // the layout preview: 3D WebGL view (simplified by default, full XMF meshes on demand) + 2D projections
+  let layoutSeq = 0, view3d = null, viewMode = 'simple';
+  const closeView3d = () => { if (view3d) { view3d.destroy(); view3d = null; } };
   async function showLayout(st) {
     const seq = ++layoutSeq;
     const d = $('#layDlg');
+    closeView3d();
     $('#layBody').innerHTML = '<p class="hint">Расстановка…</p>';
     $('#laySave').disabled = true;
     $('#laySave').onclick = () => { d.close(); savePlanUI(st, false); };
@@ -633,7 +636,7 @@ const UI = (() => {
       const xs = L.entries.flatMap(e => [e.box.lo[ax], e.box.hi[ax]]), ys = L.entries.flatMap(e => [e.box.lo[ay], e.box.hi[ay]]);
       const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), pad = 200;
       const rects = L.entries.map(e => {
-        const m = Game.D.modules.get(e.macro), cls = e.connector ? 'c' : m && (m.class === 'dockarea' || m.class === 'pier') ? 'd' : m && m.class === 'habitation' ? 'h' : m && m.class === 'storage' ? 's' : 'p';
+        const m = Game.D.modules.get(e.macro), cls = e.connector ? 'c' : m && (m.class === 'dockarea' || m.class === 'pier' || m.class === 'buildmodule') ? 'd' : m && m.class === 'habitation' ? 'h' : m && m.class === 'storage' ? 's' : 'p';
         const y = -e.box.hi[ay];
         return `<rect class="${cls}" x="${e.box.lo[ax]}" y="${y}" width="${e.box.hi[ax] - e.box.lo[ax]}" height="${e.box.hi[ay] - e.box.lo[ay]}"><title>${esc(Game.moduleName(e.macro))}</title></rect>`;
       }).join('');
@@ -642,7 +645,7 @@ const UI = (() => {
     const km = v => fmt(v / 1000, 1);
     const ci = L.connectorMacro ? Layout.connectorInfo(L.connectorMacro) : null;
     const auto = Layout.stationRace(st);
-    const nb = st.base ? st.base.entries.filter(e => !/^struct_/.test(e.macro)).length : 0;
+    const nb = st.base ? st.base.entries.filter(e => !Game.isConnector(e.macro)).length : 0;
     const modeSel = `<fieldset><legend>Чертёж</legend>${st.base ? `
         <label class="inl"><input type="radio" name="layMode" value="extend" ${st.layoutMode !== 'scratch' ? 'checked' : ''}> изменить чертёж «${esc(st.base.name)}» (достройка: его ${nb} модулей и соединители остаются на месте, новые пристыковываются к ним)</label><br>
         <label class="inl"><input type="radio" name="layMode" value="scratch" ${st.layoutMode === 'scratch' ? 'checked' : ''}> строить с нуля</label>
@@ -650,15 +653,53 @@ const UI = (() => {
         <button id="layBaseLoad" class="small">${st.base ? 'другой чертёж…' : 'достроить существующий чертёж…'}</button></fieldset>`;
     const raceSel = `<label class="inl">соединители: <select id="layConnRace"><option value="">авто (${esc(Game.raceName(auto))})</option>${Object.keys(Layout.crosses()).sort((a, b) => Game.raceName(a).localeCompare(Game.raceName(b)))
       .map(r => `<option value="${r}" ${st.connRace === r ? 'selected' : ''}>${esc(Game.raceName(r))}</option>`).join('')}</select></label>`;
+    const has3d = typeof Viewer3D !== 'undefined' && L.entries.length;
+    if (!has3d && viewMode !== '2d') viewMode = 'simple';
     $('#layBody').innerHTML = modeSel + (!L.entries.length ? '<p class="hint">Нет модулей с точками стыковки.</p>' : `
       ${L.base ? `<p class="small">Достройка: ${L.base} записей чертежа без изменений, новых модулей ${L.entries.length - L.base - (L.connectors - L.entries.slice(0, L.base).filter(e => e.connector).length)}, новых соединителей ${L.connectors - L.entries.slice(0, L.base).filter(e => e.connector).length}.${(() => { const miss = baseMissing(st); return miss.length ? ` <span class="warn">В станции меньше модулей, чем в чертеже (${miss.map(x => esc(Game.moduleName(x))).join(', ')}): они всё равно останутся — чертёж не меняется.</span>` : ''; })()}</p>` : ''}
       <p>${raceSel}${ci ? ` <span class="small">${esc(ci.name)}${ci.owners.length ? ' · чертёж: ' + esc(ci.owners.map(o => Game.factionName(o)).join(', ')) : ''}</span>` : ''}</p>
-      <p>Модулей: ${L.entries.length - L.connectors}${L.connectors ? ` + соединителей ${L.connectors} (${esc(ci ? ci.name : L.connectorMacro)}${ci && ci.price ? `, ≈ ${fmt(ci.price.avg * L.connectors)} Кр` : ''})` : ''} · размер ${km(L.size[0])} × ${km(L.size[1])} × ${km(L.size[2])} км (X × высота × Z)
+      <p>Модулей: ${L.entries.length - L.connectors}${L.connectors ? ` + соединителей ${L.connectors} (${esc(ci ? ci.name : L.connectorMacro)}${ci && ci.price ? `, ≈ ${fmt(ci.price.avg * L.connectors)} Кр` : ''})` : ''} · размер ${km(L.size[0])} × ${km(L.size[1])} × ${km(L.size[2])} км (X × высота × Z)${Math.max(...L.size) > 20000 ? ' <span class="warn">· превышает участок X4 (20×20×20 км)</span>' : ''}
         ${L.unplaced.length ? `<br><span class="warn">Не встали: ${L.unplaced.map(m => esc(Game.moduleName(m))).join(', ')} — их надо поставить в редакторе станции.</span>` : ''}</p>
-      <div class="lays">${view(0, 2, 'Сверху')}${view(0, 1, 'Сбоку')}</div>
-      <p class="small"><span class="lg"><i class="p"></i>производство</span> <span class="lg"><i class="h"></i>жильё</span> <span class="lg"><i class="s"></i>склады</span> <span class="lg"><i class="d"></i>доки и причалы</span> <span class="lg"><i class="c"></i>соединители</span>
-        · Прямоугольники — габариты модулей.</p>
-      <p class="small">Модули поворачиваются только по yaw и roll шагами по 90°, как в планах самой игры.</p>`);
+      <div class="laybar">
+        <span class="laytabs">
+          <button data-lview="simple" class="${viewMode === 'simple' ? 'on' : ''}">3D (упрощённый)</button>
+          <button data-lview="full" class="${viewMode === 'full' ? 'on' : ''}" title="Загрузить настоящие 3D-меши (.xmf) из архивов игры">3D (модели из игры)</button>
+          <button data-lview="2d" class="${viewMode === '2d' ? 'on' : ''}">2D (сверху и сбоку)</button>
+        </span>
+        <span id="lay3dCtl" ${viewMode === '2d' ? 'hidden' : ''}>
+          <button data-lcam="iso">3D</button><button data-lcam="top">Сверху</button><button data-lcam="side">Сбоку</button>
+          <label class="inl small"><input type="checkbox" id="layBoxes"> габариты</label>
+          <label class="inl small"><input type="checkbox" id="layGrid" checked> сетка</label>
+          <span id="lay3dStatus" class="small"></span>
+        </span>
+      </div>
+      <div id="lay3dWrap" ${viewMode === '2d' ? 'hidden' : ''}><canvas id="lay3d" class="lay3d"></canvas><p class="small">ЛКМ: поворот · колесо: масштаб · ПКМ / Shift+ЛКМ: сдвиг</p></div>
+      <div id="lay2dWrap" class="lays" ${viewMode === '2d' ? '' : 'hidden'}>${view(0, 2, 'Сверху')}${view(0, 1, 'Сбоку')}</div>
+      <p class="small"><span class="lg"><i class="p"></i>производство</span> <span class="lg"><i class="h"></i>жильё</span> <span class="lg"><i class="s"></i>склады</span> <span class="lg"><i class="d"></i>доки и верфи</span> <span class="lg"><i class="c"></i>соединители</span>
+        · Стыки выравниваются точно по осям точек соединения (yaw/pitch/roll как в планах игры).</p>`);
+    if (has3d) {
+      view3d = Viewer3D.createViewport($('#lay3d'), L);
+      const applyMode = m => {
+        viewMode = m;
+        d.querySelectorAll('[data-lview]').forEach(b => b.classList.toggle('on', b.dataset.lview === m));
+        $('#lay3dWrap').hidden = m === '2d';
+        $('#lay3dCtl').hidden = m === '2d';
+        $('#lay2dWrap').hidden = m !== '2d';
+        if (m === '2d') return;
+        if (!view3d) { $('#lay3dStatus').textContent = 'WebGL2 недоступен'; return; }
+        $('#lay3dStatus').textContent = m === 'full' ? 'Загрузка моделей из игры…' : '';
+        view3d.setMode(m, (done, total) => {
+          if (seq === layoutSeq && d.open && viewMode === 'full') {
+            $('#lay3dStatus').textContent = done < total ? `Модели: ${done} из ${total}` : '';
+          }
+        }).catch(() => { if ($('#lay3dStatus')) $('#lay3dStatus').textContent = 'Ошибка загрузки 3D-мешей'; });
+      };
+      d.querySelectorAll('[data-lview]').forEach(b => { b.onclick = () => applyMode(b.dataset.lview); });
+      d.querySelectorAll('[data-lcam]').forEach(b => { b.onclick = () => view3d && view3d.setCamera(b.dataset.lcam); });
+      $('#layBoxes').onchange = e => view3d && view3d.setBoxes(e.target.checked);
+      $('#layGrid').onchange = e => view3d && view3d.setGrid(e.target.checked);
+      if (viewMode !== '2d') applyMode(viewMode);
+    }
     d.querySelectorAll('[name=layMode]').forEach(r => { r.onchange = () => { st.layoutMode = r.value; save(); showLayout(st); }; });
     if ($('#layBaseOff')) $('#layBaseOff').onclick = () => { if (confirm('Забыть чертёж-основу? Раскладка будет с нуля.')) { delete st.base; delete st.layoutMode; save(); showLayout(st); } };
     $('#layBaseLoad').onclick = () => loadBase(st, true, !!st.base);
@@ -741,7 +782,8 @@ const UI = (() => {
   }
 
   function init() {
-    $('#layClose').onclick = () => $('#layDlg').close();
+    $('#layClose').onclick = () => { closeView3d(); $('#layDlg').close(); };
+    $('#layDlg').addEventListener('close', closeView3d);
     $('#expCalc').onclick = calcExpand;
     $('#expApply').onclick = applyExpand;
     $('#expClose').onclick = () => $('#expDlg').close();

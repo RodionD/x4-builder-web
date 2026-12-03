@@ -21,7 +21,7 @@ const ShipBuild = (() => {
   function builders() {
     const out = {};
     for (const m of Game.D.modules.values()) {
-      if (m.class !== 'buildmodule' || !m.builderClasses) continue;
+      if (m.class !== 'buildmodule' || !m.builderClasses || m.noblueprint) continue;
       for (const c of m.builderClasses) (out[c] = out[c] || []).push(m);
     }
     // the generic shipyard module first, then the cheapest
@@ -40,9 +40,12 @@ const ShipBuild = (() => {
     const tags = ship.slotTagsBy && ship.slotTagsBy[kind] && ship.slotTagsBy[kind][size];
     if (!tags) return null;
     const own = ship.race === 'xenon' || ship.race === 'khaak';
-    const list = Military.api.items().filter(w => (kind === 'turret' ? w.kind === 'turret' : w.kind === 'weapon') && w.ware && Ships.fits(tags, w.tags)
+    const wantKind = kind === 'turret' ? 'turret' : kind === 'missile' ? 'missilelauncher' : 'weapon';
+    const match = k => Military.api.items().filter(w => w.kind === k && w.ware && Ships.fits(tags, w.tags)
       && (own ? w.race === ship.race : !['xenon', 'khaak'].includes(w.race)))
-      .sort((a, b) => (b.race === ship.race) - (a.race === ship.race) || (how === 'best' ? b.sustained - a.sustained : (a.mk || 9) - (b.mk || 9) || a.ware.price.avg - b.ware.price.avg));
+      .sort((a, b) => (b.race === ship.race) - (a.race === ship.race) || (how === 'best' ? (b.sustained || b.capacity || 0) - (a.sustained || a.capacity || 0) || b.ware.price.avg - a.ware.price.avg : (a.mk || 9) - (b.mk || 9) || a.ware.price.avg - b.ware.price.avg));
+    const list = match(wantKind);
+    if (!list.length && kind === 'missile') return match('weapon')[0] || null;
     return list[0] || null;
   }
 
@@ -61,7 +64,7 @@ const ShipBuild = (() => {
     take(ship.ware, 1);
     if (how !== 'hull') {
       // every slot size of every kind gets its own part
-      for (const kind of ['engine', 'shield', 'weapon', 'turret']) {
+      for (const kind of ['engine', 'shield', 'weapon', 'turret', 'missile']) {
         for (const [size, n] of Object.entries(ship.slots[kind] || {})) {
           const part = kind === 'engine' || kind === 'shield' ? pickPart(Ships.api.parts(ship, kind, size), how) : weaponsFor(ship, kind, how, size);
           if (part && part.ware && n) { take(part.ware, n); parts.push([part.ware.id, n]); }
@@ -83,7 +86,7 @@ const ShipBuild = (() => {
       busy[c.cls] = (busy[c.cls] || 0) + perHour * c.time / 3600;
       detail.push({ idx: i, macro: o.macro, time: c.time, parts: c.parts, res: [...c.res] });
     });
-    for (const [cls, b] of Object.entries(busy)) need[cls] = Math.ceil(b - 1e-9);
+    for (const [cls, b] of Object.entries(busy)) need[cls] = Math.ceil(b - 1e-9) || 0;
     st.shipDemand = { wares, need, busy, detail };
     return st.shipDemand;
   }
@@ -149,6 +152,21 @@ const ShipBuild = (() => {
         <p class="small">Ресурсы на постройку входят в баланс станции как потребление; «Автодостройка» добавит их производство.</p>` : ''}`;
   }
 
+  // shared computation for missing build modules (e.g. a wharf builds both S and M ships)
+  function neededModules(st) {
+    if (!(st.shipOrders || []).length || !Ships.api.loaded || !Military.api.items().length) return [];
+    const d = compute(st), have = present(st), B = builders(), out = [];
+    for (const [c, n] of Object.entries(d.need)) {
+      const add = n - (have[c] || 0);
+      if (add > 0 && B[c] && B[c][0]) {
+        const m = B[c][0];
+        out.push([m.macro, add]);
+        for (const bc of m.builderClasses) have[bc] = (have[bc] || 0) + add;
+      }
+    }
+    return out;
+  }
+
   // events (from ui.js); true when handled
   function click(t, st) {
     if (t.closest('[data-sbopen]')) { st.shipOpen = true; return true; }
@@ -158,11 +176,7 @@ const ShipBuild = (() => {
     const r = t.closest('[data-sbrm]');
     if (r) { st.shipOrders.splice(+r.dataset.sbrm, 1); return true; }
     if (t.closest('[data-sbmods]') || t.closest('[data-sball]')) {
-      const d = compute(st), have = present(st), B = builders();
-      for (const [c, n] of Object.entries(d.need)) {
-        const add = n - (have[c] || 0);
-        if (add > 0 && B[c] && B[c][0]) Planner.addModule(st, B[c][0].macro, add);
-      }
+      for (const [mac, add] of neededModules(st)) Planner.addModule(st, mac, add);
       return true;
     }
     return false;
@@ -175,11 +189,6 @@ const ShipBuild = (() => {
   function input(t) { if (t.id === 'sbq') { q = t.value; return true; } return false; }
 
   // the build modules the ordered ships still need: [[macro, n]] (as the block's "add modules" button)
-  function missingModules(st) {
-    if (!(st.shipOrders || []).length || !Ships.api.loaded) return [];
-    const d = compute(st), have = present(st), B = builders(), out = [];
-    for (const [c, n] of Object.entries(d.need)) { const add = n - (have[c] || 0); if (add > 0 && B[c] && B[c][0]) out.push([B[c][0].macro, add]); }
-    return out;
-  }
+  const missingModules = st => neededModules(st);
   return { render, click, change, input, compute, missingModules };
 })();

@@ -48,21 +48,22 @@ const IO = (() => {
       const counts = new Map();
       for (const e of p.getElementsByTagName('entry')) {
         const m = e.getAttribute('macro');
-        // connectors (struct_*: crosses and the like) are no station modules: the automatic layout adds them again itself;
-        // counted as modules they showed up as "not in the game data (extension off?)" (the player, 2026-11-19)
-        if (m && /^struct_/.test(m)) continue;
+        // connectors (struct_* and connectionmodules: crosses, arches and the like) are added by layout
+        if (m && Game.isConnector(m)) continue;
         if (m) counts.set(m, (counts.get(m) || 0) + 1);
       }
       // the entries as they stand (for the "extend" layout: these stay where they are, new modules are joined to them)
       const ser = new XMLSerializer(), base = [];
       for (const e of p.getElementsByTagName('entry')) {
-        const pos = e.getElementsByTagName('position')[0], rot = e.getElementsByTagName('rotation')[0], pr = e.getElementsByTagName('predecessor')[0];
+        const pos = e.getElementsByTagName('position')[0], rot = e.getElementsByTagName('rotation')[0], quat = e.getElementsByTagName('quaternion')[0], pr = e.getElementsByTagName('predecessor')[0];
         const f = (el, a) => el ? Number(el.getAttribute(a)) || 0 : 0;
         if (!e.getAttribute('macro')) continue;
         const conn = e.getAttribute('connection'), predConn = pr ? pr.getAttribute('connection') : null;
-        base.push({ idx: Number(e.getAttribute('index')), macro: e.getAttribute('macro'), conn: conn ? conn.toLowerCase() : null,
+        base.push({ idx: e.hasAttribute('index') ? Number(e.getAttribute('index')) : null, macro: e.getAttribute('macro'), conn: conn ? conn.toLowerCase() : null,
           pred: pr ? Number(pr.getAttribute('index')) : null, predConn: predConn ? predConn.toLowerCase() : null,
-          p: [f(pos, 'x'), f(pos, 'y'), f(pos, 'z')], rot: { yaw: f(rot, 'yaw'), pitch: f(rot, 'pitch'), roll: f(rot, 'roll') },
+          p: [f(pos, 'x'), f(pos, 'y'), f(pos, 'z')],
+          q: quat ? ['qx', 'qy', 'qz', 'qw'].map(a => f(quat, a)) : null,
+          rot: { yaw: f(rot, 'yaw'), pitch: f(rot, 'pitch'), roll: f(rot, 'roll') },
           raw: ser.serializeToString(e) });
       }
       out.push({ id: p.getAttribute('id'), name: p.getAttribute('name') || p.getAttribute('id'), modules: [...counts].map(([macro, count]) => ({ macro, count })), base });
@@ -78,7 +79,7 @@ const IO = (() => {
   function unplacedEntries(st, L, indent) {
     const list = L.unplaced || [];
     if (!list.length) return '';
-    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    const lo = L.entries.length ? [Infinity, Infinity, Infinity] : [0, 0, 0], hi = L.entries.length ? [-Infinity, -Infinity, -Infinity] : [0, 0, 0];
     for (const e of L.entries) for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], e.box.lo[i]); hi[i] = Math.max(hi[i], e.box.hi[i]); }
     const boxes = L.unplacedBox || [];
     const GAP = 500;
